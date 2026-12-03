@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.2.18 (2026-12-04) — Bundle tooling security update
+
+- Updated the dev-only `node-forge` dependency used by `@anthropic-ai/mcpb` from 1.4.2 to 1.4.4
+  to address GHSA-w4xr-hqv8-ch44, GHSA-6889-vf6x-f3g5, GHSA-j8rw-jp99-435v, and GHSA-w73w-hhm4-q25p.
+
 ## v1.2.17 (2026-10-29) — Dependency updates, two audit fixes
 
 - Runtime: `@modelcontextprotocol/sdk` 1.32.1 -> 1.32.2 (specifier `^1.32.2`).
