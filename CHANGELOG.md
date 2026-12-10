@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.2.18 (2026-12-11). Dependency security fixes
+
+- Updated `cross-spawn` to 7.1.1 in the MCP SDK and to 6.0.8 in the build
+  tooling (GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f).
+- Updated `node-forge` to 1.4.4 in the Claude Desktop bundle tooling
+  (GHSA-w73w-hhm4-q25p, GHSA-w4xr-hqv8-ch44, GHSA-6889-vf6x-f3g5,
+  GHSA-j8rw-jp99-435v).
+
 ## v1.2.17 (2026-10-29) — Dependency updates, two audit fixes
 
 - Runtime: `@modelcontextprotocol/sdk` 1.32.1 -> 1.32.2 (specifier `^1.32.2`).
