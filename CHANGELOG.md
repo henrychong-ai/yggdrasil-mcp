@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.2.19 (2026-12-12) — Toolchain maintenance
+
+### Changed
+
+- Update Biome to 2.6.10, lint-staged to 17.7.0, Oxlint to 1.97.0 and pnpm to 10.34.9.
+- Use Corepack 0.37.0 for the container build.
+- Pin workflow actions to the verified commits for their current release tags.
+
 ## v1.2.18 (2026-12-12) — Dependency maintenance
 
 ### Security
