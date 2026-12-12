@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.2.20 (2026-12-12) — pnpm security update
+
+### Security
+
+- Update the build toolchain to [pnpm 10.34.10](https://github.com/pnpm/pnpm/releases/tag/v10.34.10), which patches its bundled `cross-spawn` and hardens lockfile parsing.
+
 ## v1.2.19 (2026-12-12) — Toolchain maintenance
 
 ### Changed
