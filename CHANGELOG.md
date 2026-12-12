@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.2.18 (2026-12-12) — Dependency maintenance
+
+### Security
+
+- Raise the `hono` and `@hono/node-server` override floors to 4.13.16 and 2.1.6. The lockfile resolves 4.13.24 and 2.1.11.
+- Raise the development-only `node-forge` floor to 1.4.4 for [GHSA-w73w-hhm4-q25p](https://github.com/advisories/GHSA-w73w-hhm4-q25p) and the three earlier advisories.
+- Patch [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh) on both `cross-spawn` major lines. The lockfile resolves 6.0.10 and 7.1.2.
+- The full audit still reports [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) in Zod 3.25.76, required by the development-only bundle builder `@anthropic-ai/mcpb` 2.1.2. Production uses Zod 4.6.7 and passes the production audit.
+
+### Changed
+
+- Update Biome to 2.6.9, Node 24 types to 24.19.4, Vitest and its coverage provider to 5.1.2, lint-staged to 17.6.3, Oxlint to 1.96.0, semver to 7.8.6 and Vite to 7.3.8.
+- Refresh the in-range transitive updates from the maintenance PRs.
+
 ## v1.2.17 (2026-10-29) — Dependency updates, two audit fixes
 
 - Runtime: `@modelcontextprotocol/sdk` 1.32.1 -> 1.32.2 (specifier `^1.32.2`).
