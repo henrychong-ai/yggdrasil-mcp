@@ -12,7 +12,7 @@ WORKDIR /app
 
 # Pinned Corepack, installed from npm: it downloads the pnpm version named in
 # package.json "packageManager" and refuses it if the sha512 does not match.
-RUN npm install -g corepack@0.36.0 && corepack enable
+RUN npm install -g corepack@0.37.0 && corepack enable
 
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
