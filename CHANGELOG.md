@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.2.21 (2026-12-12) — Node types patch
+
+- Update the Node 24 type definitions to 24.19.5.
+
 ## v1.2.20 (2026-12-12) — pnpm security update
 
 ### Security
