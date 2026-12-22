@@ -11,6 +11,9 @@
 
 **Reasoning orchestration MCP server** — Tree of Thoughts with multi-agent evaluation.
 
+> [!WARNING]
+> **Don't use `sequential_thinking` with newer Claude models.** Claude Fable 5, Mythos 5, Opus 5, Sonnet 5.5, Haiku 5.5 and later can refuse it, in Claude Code and every other client. The other five tools, including `deep_planning`, still work. See [Claude model compatibility](#claude-model-compatibility).
+
 A fork of Anthropic's `@modelcontextprotocol/server-sequential-thinking` with critical bug fixes and an ambitious roadmap for advanced reasoning capabilities.
 
 ## Why Yggdrasil?
@@ -20,6 +23,44 @@ In Norse mythology, Yggdrasil is the World Tree connecting all realms. This MCP 
 - **Branches** = Different reasoning paths through possibility space
 - **Roots** = Deep foundational analysis (first principles)
 - **Connections** = Links between thoughts, revisions, and evaluations
+
+## Claude model compatibility
+
+| Tool | Newer Claude models (listed below) | Other models |
+| --- | --- | --- |
+| `sequential_thinking` | **Not supported.** The model can refuse the request | Works |
+| `deep_planning` | Works | Works |
+| `list_plans`, `get_plan`, `promote_plan`, `archive_plans` | Work | Work |
+
+The five working tools were last checked in Claude Code with Claude Opus 5.6 on 22 December 2026.
+
+### Affected models
+
+| Family | Affected from | Models as of December 2026 |
+| --- | --- | --- |
+| Claude Fable | Fable 5 or later | 5, 5.1, 5.2 |
+| Claude Mythos | Mythos 5 or later | 5, 5.1, 5.2 |
+| Claude Opus | Opus 5 or later | 5, 5.5, 5.6 |
+| Claude Sonnet | Sonnet 5.5 or later | 5.5, 5.6 |
+| Claude Haiku | Haiku 5.5 or later | 5.5 |
+
+The model list comes from [Anthropic's documentation](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/categories#reasoning-extraction). "Or later" is our assumption that future models will keep this safeguard. Earlier models, such as Claude Sonnet 5, Opus 4.8 and Haiku 4.5, are not on Anthropic's list.
+
+### Why `sequential_thinking` is refused
+
+`sequential_thinking` asks the model to write each step of its thinking into the `thought` parameter. Newer Claude models have a safeguard against reproducing their internal reasoning outside their own thinking blocks. Anthropic calls this refusal category `reasoning_extraction`, and its documentation lists reasoning requested through a tool input or a tool description as a cause.
+
+- **It comes from the model, not from this server or your client.** Reinstalling or updating Yggdrasil doesn't fix it.
+- **It doesn't happen every time.** A call can succeed and a later one can be refused, which stops the response partway through a task.
+- **In Claude Code, it appears as an API error** saying that the model's safeguards flagged the message.
+
+`deep_planning` records conclusions instead: the options, their pros and cons, scores, and implementation steps. Keep its `rationale` field to a short justification, not a step-by-step account of the model's thinking.
+
+### What to use instead
+
+- **For deeper reasoning:** use the model's built-in thinking. In Claude Code, raise the effort level with `/effort`.
+- **For structured planning:** use `deep_planning` on its own. Its tool description still suggests using `sequential_thinking` between phases; ignore that on the affected models.
+- **If your `CLAUDE.md` has the older `s1`/`s2`/`s3` block from this README:** replace it with the [current block](#recommended-claudemd-configuration).
 
 ## Key Features
 
@@ -33,6 +74,7 @@ In Norse mythology, Yggdrasil is the World Tree connecting all realms. This MCP 
 - **Hybrid persistence** — JSONL event log + Markdown plan export with JSON index
 - **String coercion fix** — Fixes Claude Code bug #3084 where MCP parameters are incorrectly serialized as strings
 - **Oxlint + Biome** — 50-100x faster linting, zero-config formatting
+- **`sequential_thinking` tool** — Step-by-step reasoning with revision and branching, for [models that support it](#claude-model-compatibility)
 - Break down complex problems into manageable steps
 - Revise and refine thoughts as understanding deepens
 - Branch into alternative paths of reasoning
@@ -141,19 +183,32 @@ Add to your Claude Desktop config:
 
 ## Recommended: CLAUDE.md Configuration
 
-After installing the MCP server, add the following to your `~/.claude/CLAUDE.md` (global instructions) to unlock quick-access triggerwords and ensure Claude Code can load the tools correctly.
+After installing the MCP server, add one of the blocks below to your `~/.claude/CLAUDE.md` (global instructions).
 
 ### Why this matters
 
-Yggdrasil tools are **deferred tools** in Claude Code — their full schemas are not loaded until explicitly fetched. Without the configuration below, Claude Code won't know how to invoke the tools or respond to shorthand triggers. Adding this block enables:
+Yggdrasil tools are **deferred tools** in Claude Code: their full schemas are not loaded until explicitly fetched. The block tells Claude Code when to use the tools and to load them first. It also keeps newer Claude models away from `sequential_thinking`, which they [can refuse](#claude-model-compatibility).
 
-- **Shorthand triggers** (`s1`, `s2`, `s3`) for instant reasoning at different depth levels
-- **Automatic ToolSearch** so Claude Code loads the tool schema before first use
-- **Correct thought calibration** based on problem complexity
+### Newer Claude models
 
-### Add to `~/.claude/CLAUDE.md`
+Use this block with Claude Fable 5, Mythos 5, Opus 5, Sonnet 5.5, Haiku 5.5 or later:
 
-Copy the following block into your `~/.claude/CLAUDE.md` file:
+````markdown
+## Structured Planning (Yggdrasil MCP)
+
+Use `deep_planning` for structured planning that needs to track state across phases:
+`init → clarify → explore → evaluate → finalize`
+
+Best for: Architecture decisions, multi-approach evaluation, implementation planning with scored trade-offs.
+
+- The tool is deferred: load via `ToolSearch` query `select:mcp__yggdrasil__deep_planning` before first use.
+- Record conclusions only. Keep `rationale` to a short justification.
+- Do not call `sequential_thinking`, even where a tool description suggests it.
+````
+
+### Earlier Claude models only
+
+This block adds the `s1`, `s2` and `s3` shorthand triggers for `sequential_thinking`. Don't use it if you ever switch to one of the [affected models](#affected-models).
 
 ````markdown
 ## Structured Reasoning (Yggdrasil MCP)
@@ -164,8 +219,6 @@ Copy the following block into your `~/.claude/CLAUDE.md` file:
 1. Load via `ToolSearch` query `select:mcp__yggdrasil__sequential_thinking`
 2. Invoke with appropriate `totalThoughts`
 3. Complete the full chain before responding
-
-**This is NOT optional internal reasoning — you MUST call the external MCP tool.**
 
 | Trigger | totalThoughts | Use Case |
 |---------|---------------|----------|
@@ -185,22 +238,28 @@ Both tools are deferred — load via `ToolSearch` before first use.
 
 ### ToolSearch (Recommended)
 
-Yggdrasil tools are registered as **deferred tools** in Claude Code. This means their parameter schemas are not available until fetched via `ToolSearch`. The CLAUDE.md configuration above handles this automatically for the `s1`/`s2`/`s3` triggers, but if you want to invoke the tools directly, use:
+Yggdrasil tools are registered as **deferred tools** in Claude Code. This means their parameter schemas are not available until fetched via `ToolSearch`. The CLAUDE.md configuration above handles this automatically, but if you want to invoke a tool directly, use:
 
 ```
-ToolSearch query: "select:mcp__yggdrasil__sequential_thinking"
 ToolSearch query: "select:mcp__yggdrasil__deep_planning"
 ```
+
+On earlier Claude models, `select:mcp__yggdrasil__sequential_thinking` loads `sequential_thinking` in the same way.
 
 This fetches the full schema and makes the tool callable for the rest of the session.
 
 ### Verification
 
-After setup, test by typing `s1` followed by a question in Claude Code. You should see Claude Code automatically invoke `ToolSearch` and then call `sequential_thinking` with 3-5 thoughts.
+After setup, ask Claude Code to plan something small with `deep_planning`. You should see it invoke `ToolSearch` and then call `deep_planning`, starting with the `init` phase.
+
+If you use the block for earlier models, type `s1` followed by a question. Claude Code should call `sequential_thinking` with 3-5 thoughts.
 
 ## Tool: sequential_thinking
 
 Facilitates a detailed, step-by-step thinking process for problem-solving and analysis.
+
+> [!WARNING]
+> Not supported on Claude Fable 5, Mythos 5, Opus 5, Sonnet 5.5, Haiku 5.5 or later. See [Claude model compatibility](#claude-model-compatibility).
 
 ### Parameters
 
@@ -237,7 +296,7 @@ Facilitates a detailed, step-by-step thinking process for problem-solving and an
 
 ## Tool: deep_planning
 
-Structured planning tool that manages multi-phase planning sessions. Complements `sequential_thinking` by tracking state while the LLM reasons deeply between phases.
+Structured planning tool that manages multi-phase planning sessions and tracks their state. It works on its own, including on [newer Claude models](#claude-model-compatibility).
 
 ### Workflow
 
@@ -264,7 +323,7 @@ init → clarify* → explore+ → evaluate+ → finalize → done
 | `completeness`    | number | evaluate         | Score 0-10                                           |
 | `coherence`       | number | evaluate         | Score 0-10                                           |
 | `risk`            | number | evaluate         | Score 0-10 (lower is better)                         |
-| `rationale`       | string | evaluate         | Reasoning for scores                                 |
+| `rationale`       | string | evaluate         | Short justification for the scores                   |
 | `recommendation`  | string | evaluate         | `pursue`, `refine`, or `abandon`                     |
 | `selectedBranch`  | string | finalize         | Branch ID of chosen approach                         |
 | `steps`           | string | finalize         | JSON array of step objects                           |
