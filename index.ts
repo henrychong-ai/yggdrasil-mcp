@@ -17,7 +17,7 @@ import { DeepPlanningServer } from './planning.js';
 
 const server = new McpServer({
   name: 'sequential-thinking-server',
-  version: '1.3.0',
+  version: '1.3.1',
 });
 
 const thinkingServer = new SequentialThinkingServer();
