@@ -58,7 +58,7 @@ Then verify tools appear:
 /help
 ```
 
-You should see Yggdrasil tools listed under `yggdrasil:` namespace (e.g. `yggdrasil:sequential_thinking`).
+You should see Yggdrasil tools listed under `yggdrasil:` namespace (e.g. `yggdrasil:deep_planning`).
 
 To pick up changes during development:
 

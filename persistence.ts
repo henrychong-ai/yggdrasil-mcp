@@ -72,6 +72,24 @@ export function deriveMarkdownFilename(sessionId: string, datePrefix: string): s
     : `${datePrefix}-${sessionId}.md`;
 }
 
+/** Turn each run of spaces, hyphens and underscores into one space, and trim the ends. */
+function separatorsToSpaces(value: string): string {
+  return value.replace(/[\s_-]+/g, ' ').trim();
+}
+
+/**
+ * Case-insensitive keyword match. Spaces, hyphens and underscores are interchangeable, so
+ * "smoke test" finds the kebab-case plan name "smoke-test".
+ */
+function matchesKeyword(text: string, keyword: string): boolean {
+  const lowerText = text.toLowerCase();
+  const lowerKeyword = keyword.toLowerCase();
+  if (lowerText.includes(lowerKeyword)) return true;
+
+  const words = separatorsToSpaces(lowerKeyword);
+  return words !== '' && separatorsToSpaces(lowerText).includes(words);
+}
+
 /**
  * Extract a title from a markdown file's first 1KB.
  * Returns the first # heading, or the first non-empty line, or the fallback.
@@ -436,6 +454,8 @@ export class PersistenceManager {
       filePaths?: { jsonl: string; markdown: string | null };
       /** Full ISO timestamp for stable sorting. Not included in output. */
       _sortKey: string;
+      /** Texts the keyword filter searches. Not included in output. */
+      _searchTexts: string[];
     };
 
     let allPlans: PlanEntry[] = [];
@@ -455,6 +475,7 @@ export class PersistenceManager {
           name: entry.name,
           filePaths: entry.filePaths,
           _sortKey: entry.createdAt,
+          _searchTexts: entry.name === undefined ? [entry.problem] : [entry.name, entry.problem],
         }));
 
       // Apply status filter (Yggdrasil only)
@@ -479,14 +500,17 @@ export class PersistenceManager {
           title: o.title,
           date: o.date,
           _sortKey: `${o.date}T00:00:00.000Z`,
+          _searchTexts: [o.title],
         }))
       );
     }
 
     // Keyword filter
     if (filters?.keyword) {
-      const lower = filters.keyword.toLowerCase();
-      allPlans = allPlans.filter((e) => e.title.toLowerCase().includes(lower));
+      const { keyword } = filters;
+      allPlans = allPlans.filter((e) =>
+        e._searchTexts.some((text) => matchesKeyword(text, keyword))
+      );
     }
 
     // Sort by full timestamp descending (newest first)
@@ -495,13 +519,13 @@ export class PersistenceManager {
     const total = allPlans.length;
     const paginated = allPlans.slice(offset, offset + limit);
 
-    // Strip internal _sortKey from output
+    // Strip the internal fields from the output
     return {
       total,
       offset,
       limit,
       plans: paginated.map((plan) => {
-        const { _sortKey, ...rest } = plan;
+        const { _sortKey, _searchTexts, ...rest } = plan;
         return rest;
       }),
     };

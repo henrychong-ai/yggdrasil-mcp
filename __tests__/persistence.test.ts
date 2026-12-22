@@ -400,6 +400,42 @@ describe('PersistenceManager', () => {
       expect(result.plans[0].title).toContain('Database migration');
     });
 
+    describe('keyword search on a named plan', () => {
+      beforeEach(async () => {
+        await pm.updateIndex(
+          'dp-20260207-smoke-test-run',
+          makeIndexEntry({
+            name: 'smoke-test-run',
+            problem: 'Confirm that every phase completes',
+            createdAt: '2026-02-07T08:00:00.000Z',
+          })
+        );
+      });
+
+      it.each(['smoke-test', 'smoke test', 'Smoke_Test', ' smoke  test '])(
+        'should match the plan name with %j',
+        async (keyword) => {
+          const result = await pm.listPlans({ keyword });
+          expect(result.plans.map((p) => p.id)).toEqual(['dp-20260207-smoke-test-run']);
+        }
+      );
+
+      it('should match the problem text, not only the name', async () => {
+        const result = await pm.listPlans({ keyword: 'every phase' });
+        expect(result.plans.map((p) => p.id)).toEqual(['dp-20260207-smoke-test-run']);
+      });
+
+      it('should not treat a separator-only keyword as a match for everything', async () => {
+        const result = await pm.listPlans({ keyword: '_' });
+        expect(result.total).toBe(0);
+      });
+
+      it('should not expose the internal search fields', async () => {
+        const result = await pm.listPlans({ keyword: 'smoke' });
+        expect(Object.keys(result.plans[0] ?? {}).filter((key) => key.startsWith('_'))).toEqual([]);
+      });
+    });
+
     it('should return empty array when no plans match', async () => {
       const result = await pm.listPlans({ keyword: 'nonexistent' });
       expect(result.total).toBe(0);

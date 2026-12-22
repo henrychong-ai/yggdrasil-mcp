@@ -59,7 +59,7 @@ The model list comes from [Anthropic's documentation](https://platform.claude.co
 ### What to use instead
 
 - **For deeper reasoning:** use the model's built-in thinking. In Claude Code, raise the effort level with `/effort`.
-- **For structured planning:** use `deep_planning` on its own. Its tool description still suggests using `sequential_thinking` between phases; ignore that on the affected models.
+- **For structured planning:** use `deep_planning` on its own. Before v1.3.0, its tool description suggested using `sequential_thinking` between phases; ignore that on the affected models.
 - **If your `CLAUDE.md` has the older `s1`/`s2`/`s3` block from this README:** replace it with the [current block](#recommended-claudemd-configuration).
 
 ## Key Features
@@ -355,7 +355,7 @@ List saved plans with unified view of Yggdrasil plans and Claude Code orphans. S
 | Parameter | Type   | Description                                              |
 | --------- | ------ | -------------------------------------------------------- |
 | `status`  | enum   | `complete` or `in-progress` (Yggdrasil only)             |
-| `keyword` | string | Case-insensitive search in title/problem text            |
+| `keyword` | string | Case-insensitive search in name, title and problem text  |
 | `source`  | enum   | `yggdrasil` (default), `cc` (Claude Code orphans), `all` |
 | `limit`   | number | Max results (default 20, max 50)                         |
 | `offset`  | number | Skip first N results (default 0)                         |

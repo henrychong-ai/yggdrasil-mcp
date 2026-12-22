@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.3.0 (2026-12-22) — Claude model compatibility, plan search fix
+
+### Changed
+
+- `sequential_thinking`: the tool description now says not to call it from Claude Fable 5, Mythos 5, Opus 5, Sonnet 5.5, Haiku 5.5 and later. These models can refuse a request to write their reasoning into a tool input. The tool itself is unchanged and stays available to other models. See README → Claude model compatibility.
+- `deep_planning`: the tool description no longer suggests calling `sequential_thinking` between phases, and asks for a short justification in `rationale`.
+- The Claude Desktop and plugin descriptions and the install page lead with `deep_planning`.
+
+### Fixed
+
+- `list_plans`: `keyword` now searches the problem text of named plans as well as the name, as documented. Spaces, hyphens and underscores match each other, so `smoke test` finds `smoke-test`.
+- The R2 prune test no longer depends on a fixed upload date, which began to fail on 2026-12-20.
+
 ## v1.2.21 (2026-12-12) — Node types patch
 
 - Update the Node 24 type definitions to 24.19.5.

@@ -17,7 +17,7 @@ import { DeepPlanningServer } from './planning.js';
 
 const server = new McpServer({
   name: 'sequential-thinking-server',
-  version: '1.2.21',
+  version: '1.3.0',
 });
 
 const thinkingServer = new SequentialThinkingServer();
@@ -26,7 +26,9 @@ server.registerTool(
   'sequential_thinking',
   {
     title: 'Sequential Thinking',
-    description: `A detailed tool for dynamic and reflective problem-solving through thoughts.
+    description: `Do not call this tool from Claude Fable 5, Mythos 5, Opus 5, Sonnet 5.5, Haiku 5.5 and later: these models can refuse it. Use deep_planning or built-in thinking instead.
+
+A detailed tool for dynamic and reflective problem-solving through thoughts.
 This tool helps analyze problems through a flexible thinking process that can adapt and evolve.
 Each thought can build on, question, or revise previous insights as understanding deepens.
 
@@ -129,7 +131,7 @@ server.registerTool(
   {
     title: 'Deep Planning',
     description: `A structured planning tool that manages multi-phase planning sessions.
-Complements sequential_thinking by tracking planning state while the LLM reasons deeply.
+Works on its own and tracks planning state between phases.
 
 Workflow: init → clarify → explore → evaluate → finalize
 - init: Define the problem, context, and constraints
@@ -141,8 +143,7 @@ Workflow: init → clarify → explore → evaluate → finalize
 Each phase returns valid next phases to guide the workflow.
 Complex fields (pros, cons, steps, risks, constraints) are passed as JSON strings.
 
-Use sequential_thinking for deep reasoning between phases.
-Use deep_planning to record conclusions and track planning state.`,
+Record conclusions: options, trade-offs, scores, and steps. Keep rationale to a short justification.`,
     inputSchema: {
       phase: z
         .enum(['init', 'clarify', 'explore', 'evaluate', 'finalize'])
@@ -180,7 +181,7 @@ Use deep_planning to record conclusions and track planning state.`,
       completeness: optionalScoreSchema.describe('Completeness score 0-10'),
       coherence: optionalScoreSchema.describe('Coherence score 0-10'),
       risk: optionalScoreSchema.describe('Risk score 0-10 (lower is better)'),
-      rationale: z.string().optional().describe('Reasoning for evaluation scores'),
+      rationale: z.string().optional().describe('Short justification for the scores'),
       recommendation: z.string().optional().describe('pursue, refine, or abandon'),
       // Finalize fields
       selectedBranch: z
@@ -209,7 +210,7 @@ server.registerTool(
     description: `List saved planning sessions and discovered plan files.
 Supports optional filters:
 - status: "complete" (finalized plans) or "in-progress" (active sessions) — Yggdrasil only
-- keyword: Search in problem/title text (case-insensitive)
+- keyword: Search in plan name, title and problem text (case-insensitive; spaces and hyphens match each other)
 - source: "yggdrasil" (default), "cc" (Claude Code orphans), or "all"
 - limit: Maximum results (default 20, max 50)
 - offset: Skip first N results (default 0)
@@ -220,7 +221,7 @@ Returns paginated results sorted by date (newest first).`,
         .enum(['complete', 'in-progress'])
         .optional()
         .describe('Filter by status: "complete" or "in-progress"'),
-      keyword: z.string().optional().describe('Search keyword in problem/title text'),
+      keyword: z.string().optional().describe('Search keyword in plan name, title or problem text'),
       source: z
         .enum(['yggdrasil', 'cc', 'all'])
         .optional()

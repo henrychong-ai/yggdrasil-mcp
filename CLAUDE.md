@@ -260,7 +260,7 @@ const optionalBooleanSchema = z
 
 ## deep_planning Tool
 
-Structured planning tool that manages multi-phase planning sessions. Complements `sequential_thinking` by tracking planning state while the LLM reasons deeply between phases.
+Structured planning tool that manages multi-phase planning sessions. It works on its own. `sequential_thinking` is for earlier models only: Claude Fable 5, Mythos 5, Opus 5, Sonnet 5.5, Haiku 5.5 and later can refuse it (README → Claude model compatibility), so no tool description may tell a model to call it.
 
 ### Workflow
 
@@ -304,7 +304,7 @@ List saved plans with unified view of Yggdrasil plans and Claude Code orphans.
 | Parameter | Type   | Description                                              |
 | --------- | ------ | -------------------------------------------------------- |
 | `status`  | enum   | `complete` or `in-progress` (Yggdrasil only)             |
-| `keyword` | string | Case-insensitive search in title/problem text            |
+| `keyword` | string | Case-insensitive search in name, title and problem text  |
 | `source`  | enum   | `yggdrasil` (default), `cc` (Claude Code orphans), `all` |
 | `limit`   | number | Max results (default 20, max 50)                         |
 | `offset`  | number | Skip first N results (default 0)                         |
