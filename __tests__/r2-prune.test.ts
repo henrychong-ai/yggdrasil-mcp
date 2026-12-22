@@ -443,7 +443,9 @@ describe('r2-prune.sh online path (fake curl)', () => {
   });
 
   it('--apply with no candidates deletes nothing', () => {
-    writeListing(listing([...artefactSet(CURRENT, OLD), ...artefactSet('0.9.1', YOUNG)]));
+    // The online path uses the real date, so a fixed upload date would age past the cutoff.
+    const uploadedNow = new Date().toISOString();
+    writeListing(listing([...artefactSet(CURRENT, OLD), ...artefactSet('0.9.1', uploadedNow)]));
     const result = run(['--apply'], CREDENTIALS);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('Nothing to delete.');
