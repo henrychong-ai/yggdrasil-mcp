@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.3.4 (2026-12-24) — Vite 8 for the test toolchain
+
+### Changed
+
+- Update Vite from 7.3.8 to 8.4.5, used only to run the tests, and raise its override to `>=8.3.7 <9`. That floor includes the fixes for [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) and the earlier 2026 advisories. Rolldown replaces Rollup in the development tree. The published package and bundles do not contain Vite.
+
 ## v1.3.3 (2026-12-24) — Bundle builder on patched Zod
 
 ### Security
