@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.3.6 (2026-12-24) — pnpm 12
+
+### Changed
+
+- Move the build toolchain from pnpm 10.34.10 to [pnpm 12.30.1](https://github.com/pnpm/pnpm/releases/tag/v12.30.1), pinned with its hash. The dependency overrides move from `package.json` to `pnpm-workspace.yaml`. No dependency version changes, and the npm package and bundles contain the same files.
+- `pnpm-lock.yaml` now also records the pnpm version and the hashes of its binaries.
+- The container build and the `.mcpb` build copy `pnpm-workspace.yaml` before they install.
+
 ## v1.3.5 (2026-12-24) — Drop the unused esbuild override
 
 ### Removed

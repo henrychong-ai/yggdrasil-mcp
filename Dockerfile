@@ -11,10 +11,12 @@ FROM node:24-alpine AS builder
 WORKDIR /app
 
 # Pinned Corepack, installed from npm: it downloads the pnpm version named in
-# package.json "packageManager" and refuses it if the sha512 does not match.
+# package.json "packageManager" and refuses it if the sha512 does not match. That
+# package then fetches and verifies the native pnpm binary for this platform.
 RUN npm install -g corepack@0.37.0 && corepack enable
 
-COPY package.json pnpm-lock.yaml ./
+# pnpm-workspace.yaml holds the overrides that a frozen install checks the lockfile against.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
 # All sources are top-level *.ts files (tsconfig excludes vitest.config.ts and tests).

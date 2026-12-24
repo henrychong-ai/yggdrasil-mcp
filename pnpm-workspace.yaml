@@ -1,0 +1,23 @@
+# pnpm settings. pnpm 11 and later read them here, not in package.json.
+# Development and build only: this file is not in the npm package or the bundles.
+
+# Security floors for indirect dependencies. CLAUDE.md > "Dependency Maintenance"
+# has the rules; remove an entry when its last consumer leaves pnpm-lock.yaml.
+overrides:
+  '@anthropic-ai/mcpb>zod': '>=4.6.6 <5'
+  'hono': '>=4.13.26 <5'
+  '@hono/node-server': '>=2.1.6 <3'
+  'vite': '>=8.3.7 <9'
+  'picomatch': '>=4.0.4 <5'
+  'micromatch>picomatch': '^2.3.2'
+  'path-to-regexp@>=8.0.0 <8.4.0': '>=8.4.0 <9'
+  'yaml@>=2.0.0 <2.8.3': '>=2.8.3'
+  'ip-address': '>=10.7.1 <11'
+  'tmp': '^0.2.6'
+  'qs': '>=6.16.0 <7'
+  'nanoid': '>=3.3.18 <4'
+  'fast-uri': '>=3.1.8 <4'
+  'body-parser': '>=2.4.0 <3'
+  'node-forge': '>=1.4.4 <2'
+  'cross-spawn@6': '>=6.0.7 <7'
+  'cross-spawn@7': '>=7.1.0 <8'

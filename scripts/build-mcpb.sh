@@ -39,19 +39,25 @@ echo "→ Staging server bundle"
 cp -R dist "${BUILD_DIR}/server/dist"
 cp package.json "${BUILD_DIR}/server/package.json"
 cp pnpm-lock.yaml "${BUILD_DIR}/server/pnpm-lock.yaml"
+# Holds the overrides the lockfile was resolved with (a frozen install refuses to run
+# without them), and makes the staging directory its own workspace root, so the install
+# cannot act on the repository above it. Removed again below.
+cp pnpm-workspace.yaml "${BUILD_DIR}/server/pnpm-workspace.yaml"
 
 echo "→ Installing production dependencies"
 (
   cd "${BUILD_DIR}/server"
   pnpm install --prod --frozen-lockfile --ignore-scripts \
-    --config.node-linker=hoisted --config.confirmModulesPurge=false
+    --config.node-linker=hoisted
 )
 
 echo "→ Removing install metadata that records this machine's paths"
 # pnpm's state files name the package store directory, and its command shims
 # embed absolute paths. The server imports packages and runs none of their
-# commands, so neither is needed in the bundle.
-rm -f "${BUILD_DIR}/server/node_modules/.modules.yaml" \
+# commands, so neither is needed in the bundle. The workspace file only configured
+# the install.
+rm -f "${BUILD_DIR}/server/pnpm-workspace.yaml" \
+  "${BUILD_DIR}/server/node_modules/.modules.yaml" \
   "${BUILD_DIR}/server/node_modules/.pnpm-workspace-state-v1.json"
 find "${BUILD_DIR}/server/node_modules" -type d -name .bin -prune -exec rm -rf {} +
 

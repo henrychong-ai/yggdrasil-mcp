@@ -30,7 +30,7 @@ Maintainer-only operational notes, when present, are in the untracked `CLAUDE.lo
 | Linting         | Oxlint (Rust-based, built-in plugins only)             |
 | Formatting      | Biome (linter disabled, Prettier-compatible)            |
 | Git Hooks       | Husky (gitleaks + lint-staged + public-content gate)   |
-| Package Manager | pnpm                                                   |
+| Package Manager | pnpm 12, pinned with its hash in `packageManager`; settings in `pnpm-workspace.yaml` |
 | CI/CD           | GitHub Actions (npm publish on v* tags)                 |
 
 ### Oxlint Plugin Stack (Zero npm Dependencies)
@@ -167,6 +167,7 @@ yggdrasil-mcp/
 ├── tsconfig.json            # TypeScript config (ES2024, NodeNext, strict flag set below)
 ├── vitest.config.ts         # Vitest configuration
 ├── .node-version            # Node.js version (24)
+├── pnpm-workspace.yaml      # pnpm settings: dependency overrides (not published)
 ├── LICENSE                  # MIT (Anthropic + Henry Chong)
 └── .husky/
     └── pre-commit           # gitleaks staged scan, lint-staged, then the public-content gate
@@ -473,7 +474,13 @@ v1.2.9).
 
 ## Dependency Maintenance
 
-**pnpm overrides do NOT apply to auto-installed peers.** `vite` reaches the tree only as an auto-installed peer of `vitest`, so a `pnpm.overrides.vite` entry is silently ignored — resolution stays put even after deleting `pnpm-lock.yaml` and purging the pnpm metadata cache. Any transitive that arrives only as an auto-installed peer must be declared as a **direct devDependency** for its override to bind. Symptom: one override does nothing while every other override in the same block applies.
+**pnpm settings live in `pnpm-workspace.yaml`** (since the move to pnpm 12 on 2026-12-24). pnpm 11 and later ignore `package.json#pnpm`, and pnpm 12 fails on a key it does not know. Three defaults to know:
+
+- A release under a day old is held back (`minimumReleaseAge` 1440). `pnpm install --frozen-lockfile` checks this too, so CI rejects a lockfile that holds one. Asking for such a version by its exact number adds it to `minimumReleaseAgeExclude`: commit that only for an urgent security fix, and remove it a day later.
+- A dependency with an unreviewed build script fails the install (`strictDepBuilds`). No dependency has one today, so there is no `allowBuilds` list.
+- `pnpm-lock.yaml` starts with a second YAML document that records pnpm's own version and binary hashes. Commit it with the rest.
+
+**pnpm overrides do NOT apply to auto-installed peers.** `vite` reaches the tree only as an auto-installed peer of `vitest`, so an override for `vite` alone is silently ignored — resolution stays put even after deleting `pnpm-lock.yaml` and purging the pnpm metadata cache. Any transitive that arrives only as an auto-installed peer must be declared as a **direct devDependency** for its override to bind. Symptom: one override does nothing while every other override in the same block applies.
 
 **Bound every override that shadows an exact upstream pin.** An unbounded `>=X` override can float a transitive to a new major with no error: while `wrangler` was a devDependency, `miniflare` pinned `undici` at exactly `7.28.0` and an unbounded `undici: ">=7.28.0"` override floated the tree to undici **8.9.0**. Prefer `>=X <MAJOR+1` for any override on a package the tooling pins precisely (`fast-uri`).
 
@@ -483,7 +490,7 @@ v1.2.9).
 
 **An optional peer stays in `pnpm-lock.yaml` after its last real consumer has gone.** Vite 8 only lists `esbuild` as an optional peer, yet pnpm kept the locked copy through `pnpm install` and `pnpm dedupe`. To clear one without regenerating the lockfile, remove the packages that peer on it from `package.json` (here `vite`, `vitest` and `@vitest/coverage-v8`), run `pnpm install --lockfile-only`, put them back and run `pnpm install`.
 
-**`pnpm update` leaves the `vite` importer specifier out of step with its override**, so the next `pnpm install --frozen-lockfile` fails with "1 dependencies are mismatched: vite". Run a plain `pnpm install` after `pnpm update`, then the frozen install.
+**After `pnpm update`, run a plain `pnpm install`, then the frozen install.** On pnpm 10 the update left the `vite` importer specifier out of step with its override, and the frozen install failed with "1 dependencies are mismatched: vite". pnpm 12.30.1 did not show this when checked on 2026-12-24.
 
 **`node-forge` (GHSA-86w9-cpqp-85rv) is patched from 1.4.1** (checked 2026-10-29): the `node-forge: ">=1.4.1 <2"` override holds the dev-only `@anthropic-ai/mcpb` copy on a patched release. The flaw is in RSA PKCS#1 v1.5 signature verification and is unrelated to the October 2026 eMudhra CA key compromise; the build never relies on a bundle signature. Drop the override once `@anthropic-ai/mcpb` requires 1.4.1 or later.
 
@@ -558,6 +565,6 @@ The `.mcpb` (Claude Desktop) **does** bundle `node_modules/` because the MCPB in
 
 ### .mcpb fails to start — `ERR_MODULE_NOT_FOUND`
 
-**The production install in `scripts/build-mcpb.sh` must keep `--config.node-linker=hoisted`.** `mcpb pack` stores every symlink as a copy of its target. pnpm's default layout is made of symlinks, so packing it left each top-level package without its own dependencies, and the server exited with `Cannot find package 'zod-to-json-schema'`. All ten published bundles, v1.2.0 to v1.2.12, have this fault (13 to 15 MB; v1.2.12 has 8,800 files). The staging directory `build/mcpb/server` starts either way, because its symlinks are still in place: only an extracted bundle shows the fault.
+**The production install in `scripts/build-mcpb.sh` must keep `--config.node-linker=hoisted`**, and needs its staged copy of `pnpm-workspace.yaml`, which the script removes before packing. `mcpb pack` stores every symlink as a copy of its target. pnpm's default layout is made of symlinks, so packing it left each top-level package without its own dependencies, and the server exited with `Cannot find package 'zod-to-json-schema'`. All ten published bundles, v1.2.0 to v1.2.12, have this fault (13 to 15 MB; v1.2.12 has 8,800 files). The staging directory `build/mcpb/server` starts either way, because its symlinks are still in place: only an extracted bundle shows the fault.
 
 `scripts/verify-mcpb.mjs` (`pnpm verify:mcpb`) is the guard, and the build runs it on every bundle: it extracts the packed file into a temporary directory with no `node_modules` above it, starts the server from the manifest's `mcp_config` and completes `initialize` and `tools/list`. It also fails on pnpm state files and command shims (they record the build machine's paths), on `.env*` and `*.local` files and on an installed devDependency. A failed bundle is deleted. The check runs the extracted bundle under Node; it does not install it into Claude Desktop.
