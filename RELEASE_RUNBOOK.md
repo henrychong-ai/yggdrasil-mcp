@@ -37,8 +37,9 @@ curl -sI https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-<version>.m
 curl -sI https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.mcpb
 curl -s https://packages.henrychong.com/yggdrasil-mcp/SHA256SUMS
 
-# The live install page is the released one (no output; cached for up to 5 minutes)
-curl -s https://packages.henrychong.com/yggdrasil-mcp/install.html | diff - mcpb/install.html
+# The live install page is the released one (no output; cached for up to 5 minutes).
+# Cloudflare adds a script before </body>, so remove it first.
+curl -s https://packages.henrychong.com/yggdrasil-mcp/install.html | sed 's#<script>(function(){.*</script></body>#</body>#' | diff - mcpb/install.html
 
 # Vanity redirect to the latest bundle
 curl -sI https://henrychong.com/yggdrasil-latest
@@ -221,7 +222,7 @@ op run --env-file=.env.release.local -- scripts/r2-prune.sh --apply
 
 **Notes:**
 
-- **Last run: 2026-10-02 (v1.2.12 release).** Pruned 1.2.0 to 1.2.5 (24 files); kept 1.2.7, 1.2.10, 1.2.11, 1.2.12, the `latest` pointers, `SHA256SUMS` and `install.html`.
+- **Last run: 2026-12-24 (v2.0.0 release).** Pruned 1.2.7, 1.2.10 and 1.2.11 (12 files; the bundles stay on their GitHub releases). Kept 1.2.12 and later, the `latest` pointers, `SHA256SUMS` and `install.html`.
 - Always start with the dry run. Inspect the candidate list. Surprises (e.g. a hand-uploaded test artefact) should be investigated, not auto-deleted.
 - `--apply` takes a fresh listing and selects from it again; it prints the candidates before it deletes them. It stops at the first delete that does not return HTTP 204, and re-running it is safe: deleting an object that is already gone also returns 204.
 - **A candidate is a versioned release file name and nothing else:** `yggdrasil-mcp-<semver>.(mcpb|zip)` and its `.sha256` sidecar, directly under the prefix. Before 2026-10-02 the filter matched everything under the prefix that was not `latest` or `SHA256SUMS`, and the dry run listed `install.html` as a candidate.
