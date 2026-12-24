@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.3.5 (2026-12-24) — Drop the unused esbuild override
+
+### Removed
+
+- The `esbuild` override and its locked packages. Vite 7 was the only consumer, and Vite 8 bundles with Rolldown.
+
 ## v1.3.4 (2026-12-24) — Vite 8 for the test toolchain
 
 ### Changed
