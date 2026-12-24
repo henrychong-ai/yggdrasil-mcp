@@ -17,7 +17,7 @@ import { DeepPlanningServer } from './planning.js';
 
 const server = new McpServer({
   name: 'sequential-thinking-server',
-  version: '1.3.7',
+  version: '2.0.0',
 });
 
 const thinkingServer = new SequentialThinkingServer();
@@ -209,7 +209,7 @@ server.registerTool(
     title: 'List Plans',
     description: `List saved planning sessions and discovered plan files.
 Supports optional filters:
-- status: "complete" (finalized plans) or "in-progress" (active sessions) — Yggdrasil only
+- status: "complete" (finalized and promoted plans) or "in-progress" (active sessions) — Yggdrasil only
 - keyword: Search in plan name, title and problem text (case-insensitive; spaces and hyphens match each other)
 - source: "yggdrasil" (default), "cc" (Claude Code orphans), or "all"
 - limit: Maximum results (default 20, max 50)
@@ -328,6 +328,9 @@ server.registerTool(
     title: 'Archive Plans',
     description: `Archive old planning sessions by moving files to archive/YYYY/ subdirectory.
 Default mode is dry run (preview only). Set dryRun to false to execute.
+With dryRun false, a filter is required: olderThan, sessionIds, or a source of "yggdrasil", "cc" or "promoted".
+Source "all" selects every plan, active sessions included, so it needs olderThan as well.
+Never overwrites an archived file: a taken name gets a number, reported in archivedAs.
 Removes archived entries from the Yggdrasil index.`,
     inputSchema: {
       olderThan: optionalNumberSchema.describe('Archive plans older than N days'),

@@ -9,12 +9,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-green.svg)](https://nodejs.org/)
 
-**Reasoning orchestration MCP server** — Tree of Thoughts with multi-agent evaluation.
+**Structured planning MCP server** — explore several approaches, score them, and save the plan.
 
 > [!WARNING]
 > **Don't use `sequential_thinking` with newer Claude models.** Claude Fable 5, Mythos 5, Opus 5, Sonnet 5.5, Haiku 5.5 and later can refuse it, in Claude Code and every other client. The other five tools, including `deep_planning`, still work. See [Claude model compatibility](#claude-model-compatibility).
 
-A fork of Anthropic's `@modelcontextprotocol/server-sequential-thinking` with critical bug fixes and an ambitious roadmap for advanced reasoning capabilities.
+A fork of Anthropic's `@modelcontextprotocol/server-sequential-thinking` with critical bug fixes, structured planning sessions, and saved-plan management.
 
 ## Why Yggdrasil?
 
@@ -64,8 +64,6 @@ The model list comes from [Anthropic's documentation](https://platform.claude.co
 
 ## Key Features
 
-### Current (v1.1.0)
-
 - **6 MCP tools** — `sequential_thinking`, `deep_planning`, `list_plans`, `get_plan`, `promote_plan`, `archive_plans`
 - **Descriptive plan naming** — Optional `planName` parameter generates `dp-YYYYMMDD-{name}` session IDs with duplicate detection
 - **Plan lifecycle management** — Promote Claude Code orphan plans, archive old plans, unified discovery across both systems
@@ -80,16 +78,6 @@ The model list comes from [Anthropic's documentation](https://platform.claude.co
 - Branch into alternative paths of reasoning
 - Adjust the total number of thoughts dynamically
 - Generate and verify solution hypotheses
-
-### Roadmap
-
-See the [CLAUDE.md](CLAUDE.md) for details:
-
-- Mermaid diagram export
-- Thought history retrieval
-- Self-evaluation tools
-- Multi-agent evaluation (cross-model verification)
-- n8n workflow integration
 
 ## Installation
 
@@ -110,15 +98,18 @@ Optionally verify integrity by comparing the SHA256 against [`SHA256SUMS`](https
 shasum -a 256 ~/Downloads/yggdrasil-mcp-*.mcpb
 ```
 
-Older versions remain available at `packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-{version}.mcpb`.
+For an older version, use its [GitHub Release](https://github.com/henrychong-ai/yggdrasil-mcp/releases), which keeps every published bundle. `packages.henrychong.com` keeps the latest version and those from about the last 90 days.
 
 ### Claude Cowork / Claude Code (plugin ZIP)
 
 For Cowork / Code, install the plugin ZIP:
 
 ```bash
-# Claude Code — local install
-claude --plugin-dir https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.zip
+# Claude Code: load the plugin from its URL, for this session only
+claude --plugin-url https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.zip
+
+# Or from a downloaded ZIP
+claude --plugin-dir ~/Downloads/yggdrasil-mcp-latest.zip
 ```
 
 **For Cowork org admins (Teams / Enterprise):** upload the ZIP via `Organization settings → Plugins → Add plugins → Upload a file`. All team members get the tools without further action.
@@ -348,13 +339,19 @@ init → clarify* → explore+ → evaluate+ → finalize → done
 
 ## Plan Management Tools
 
+Plans are saved in `~/.claude/plans/`, in your Claude Code `plansDirectory` if you set one, or in `YGGDRASIL_PLANS_DIR`. Each session has its own log, `<session ID>.jsonl`. `yggdrasil-plans-index.json` lists the sessions and promoted plans.
+
+- **Several clients can share the directory.** Saves to the index wait for each other, so no entry is lost. Versions before 2.0.0 don't take part in this: restart every client after you update.
+- **The index repairs itself.** A session that is on disk but missing from the index is added back the next time you use a plan tool or save a plan. Session files are only read, never changed.
+- **A damaged index is kept** as `yggdrasil-plans-index.damaged-….json` before it is replaced. Promoted plans that can still be read from it are carried over. Any others keep their Markdown file, and you can promote them again.
+
 ### list_plans
 
 List saved plans with unified view of Yggdrasil plans and Claude Code orphans. Supports pagination, source filtering, and keyword search.
 
 | Parameter | Type   | Description                                              |
 | --------- | ------ | -------------------------------------------------------- |
-| `status`  | enum   | `complete` or `in-progress` (Yggdrasil only)             |
+| `status`  | enum   | `complete` (finalized or promoted) or `in-progress` (Yggdrasil only) |
 | `keyword` | string | Case-insensitive search in name, title and problem text  |
 | `source`  | enum   | `yggdrasil` (default), `cc` (Claude Code orphans), `all` |
 | `limit`   | number | Max results (default 20, max 50)                         |
@@ -376,6 +373,8 @@ Promote a Claude Code plan file to the Yggdrasil index. Renames the file to `YYY
 ### archive_plans
 
 Archive old plans by moving files to `archive/YYYY/` subdirectory. Supports archiving both Yggdrasil index entries and Claude Code orphan files. Default mode is dry run (preview only).
+
+With `dryRun: false`, a filter is required: `olderThan`, `sessionIds`, or a `source` of `yggdrasil`, `cc` or `promoted`. `all` selects every plan, so it needs `olderThan` as well. An archived file is never overwritten: if the name is taken, the new file gets a number, and the result gives the new names in `archivedAs`.
 
 | Parameter    | Type    | Description                                            |
 | ------------ | ------- | ------------------------------------------------------ |
@@ -402,6 +401,7 @@ Yggdrasil is designed for:
 | Variable                  | Default | Description                    |
 | ------------------------- | ------- | ------------------------------ |
 | `DISABLE_THOUGHT_LOGGING` | `false` | Suppress stderr thought output |
+| `YGGDRASIL_PLANS_DIR`     | —       | Directory for saved plans      |
 
 ## The String Coercion Fix
 

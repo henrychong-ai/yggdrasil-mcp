@@ -21,7 +21,7 @@ gh run watch
 CI fans out to two parallel jobs after the `build` job succeeds:
 
 1. **`publish`** — npm publish via OIDC + SLSA provenance
-2. **`release-mcpb`** — builds `.mcpb` + `.zip`, attaches to GitHub Release, uploads to R2
+2. **`release-mcpb`** — builds `.mcpb` + `.zip`, attaches to GitHub Release, uploads to R2 with the install page
 
 ## Verification after CI
 
@@ -36,6 +36,9 @@ gh release view v<version> --json url,assets
 curl -sI https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-<version>.mcpb
 curl -sI https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.mcpb
 curl -s https://packages.henrychong.com/yggdrasil-mcp/SHA256SUMS
+
+# The live install page is the released one (no output; cached for up to 5 minutes)
+curl -s https://packages.henrychong.com/yggdrasil-mcp/install.html | diff - mcpb/install.html
 
 # Vanity redirect to the latest bundle
 curl -sI https://henrychong.com/yggdrasil-latest
@@ -89,6 +92,7 @@ The four distribution channels are **not transactional** — they can land in in
 | npm | `npmjs.org/package/yggdrasil-mcp` | Compiled `dist/` + manifest source | Immutable (versioned), `latest` dist-tag mutable |
 | GitHub Release | `github.com/henrychong-ai/yggdrasil-mcp/releases/tag/v<version>` | `.mcpb` + `.zip` + `SHA256SUMS` + sidecars | Immutable |
 | R2 versioned | `packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-<version>.{mcpb,zip}` | `.mcpb`, `.zip` | `max-age=31536000, immutable` |
+| R2 install page | `packages.henrychong.com/yggdrasil-mcp/install.html` | `mcpb/install.html` | `max-age=300` (5 min) |
 | R2 `latest` pointer | `packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.{mcpb,zip}` | Identical bytes to current versioned | `max-age=300` (5 min) |
 | Organisation Cowork plugin (Claude Teams) | Org Settings → Plugins (auto-install) | The `.zip` artefact | Anthropic-managed |
 | Organisation Desktop extension (Claude Teams) | Org Settings → Connectors → Desktop | The `.mcpb` artefact | Anthropic-managed |
@@ -199,7 +203,7 @@ Pre-release versions (any semver containing `-`, e.g. `1.2.1-rc.0`) auto-publish
 
 Build artefacts:
 - `.mcpb` and `.zip` still ship to R2 + GitHub Release with the full version string (`yggdrasil-mcp-1.2.1-rc.0.{mcpb,zip}`)
-- The `-latest.{mcpb,zip}` pointers on R2 are STILL updated by every release including pre-releases — be careful: if you tag a pre-release, the public `henrychong.com/yggdrasil-latest` vanity redirect will start pointing at the pre-release until the next stable tag
+- The `-latest.{mcpb,zip}` pointers and `install.html` on R2 are STILL updated by every release including pre-releases — be careful: if you tag a pre-release, the public `henrychong.com/yggdrasil-latest` vanity redirect will start pointing at the pre-release until the next stable tag
 
 ## R2 retention (manual prune on release)
 

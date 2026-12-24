@@ -6,7 +6,7 @@ Maintainer-only operational notes, when present, are in the untracked `CLAUDE.lo
 
 ## Project Overview
 
-**Yggdrasil-MCP** is a reasoning orchestration MCP server implementing Tree of Thoughts with multi-agent evaluation. It's a fork of Anthropic's `@modelcontextprotocol/server-sequential-thinking` with critical bug fixes and an enhanced feature roadmap. Current version: see `package.json` / `CHANGELOG.md` (v1.2.0 added Claude Desktop Extension `.mcpb` distribution).
+**Yggdrasil-MCP** is an MCP server for structured planning: `deep_planning` sessions and saved-plan management. It's a fork of Anthropic's `@modelcontextprotocol/server-sequential-thinking` with critical bug fixes. Current version: see `package.json` / `CHANGELOG.md` (v1.2.0 added Claude Desktop Extension `.mcpb` distribution).
 
 | Aspect        | Details                                                                          |
 | ------------- | -------------------------------------------------------------------------------- |
@@ -114,11 +114,14 @@ yggdrasil-mcp/
 ├── lib.ts                   # SequentialThinkingServer class
 ├── planning.ts              # DeepPlanningServer class (structured planning sessions)
 ├── persistence.ts           # Hybrid JSONL + Markdown persistence layer
+├── index-lock.ts            # Cross-process lock for the plans index
 ├── coercion.ts              # Safe type coercion helpers (boolean, number, score)
 ├── __tests__/
 │   ├── lib.test.ts                 # Sequential thinking test suite
 │   ├── planning.test.ts            # Deep planning test suite
 │   ├── persistence.test.ts         # Persistence layer test suite
+│   ├── plan-storage.test.ts        # Index lock, index repair and archiving, with real child processes
+│   ├── fixtures/index-worker.mjs   # The child process that plan-storage.test.ts starts
 │   ├── coercion.test.ts            # Coercion test suite
 │   ├── mcpb-manifest.test.ts       # MCPB manifest validation suite (runs `mcpb validate`)
 │   ├── cowork-plugin-manifest.test.ts # Cowork plugin manifest validation suite
@@ -129,7 +132,7 @@ yggdrasil-mcp/
 │   ├── manifest.json        # MCPB manifest (manifest_version 0.3)
 │   ├── icon.png             # 256x256 icon
 │   ├── README.md            # MCPB build + install docs
-│   └── install.html         # End-user install page (served from R2)
+│   └── install.html         # End-user install page (served from R2, uploaded by every release)
 ├── cowork-plugin/           # Claude Code / Cowork plugin assets
 │   ├── .claude-plugin/
 │   │   └── plugin.json      # Anthropic plugin manifest
@@ -296,6 +299,15 @@ Pass `planName` during init to generate human-readable session IDs:
 
 Duplicate names on the same day are rejected. Names are sanitized to kebab-case (max 60 chars).
 
+## Plan Storage
+
+- **The session logs (`*.jsonl`) are the record; the index is a cache** of them plus the promoted plans, which have no log. Never write code that changes a log other than by appending to it.
+- **Every index write goes through `changeIndex()`** in `persistence.ts`: lock, read, add missing sessions, change, write. Writing the index any other way loses the entries of other processes.
+- **The lock (`index-lock.ts`) judges a holder by its process, never by age.** The ticket of a dead process on this machine is removed. A live or unknown holder is waited for, for 10 seconds, then the save fails with a message on stderr; the session is added from its log when the index is next used.
+- **Repair runs on use, not at server start.** File names alone show which logs are missing from the index, so a complete index costs one directory listing. A log with no usable session is read once per process and version.
+- **Not repaired:** a finalize update that was lost for a session finalized with `format: "json"`. It has no Markdown file to reveal it, and its entry stays in progress.
+- **Tests use temporary directories only** (`__tests__/test-isolation.test.ts`).
+
 ## Plan Management Tools (v1.1.0)
 
 ### list_plans
@@ -304,7 +316,7 @@ List saved plans with unified view of Yggdrasil plans and Claude Code orphans.
 
 | Parameter | Type   | Description                                              |
 | --------- | ------ | -------------------------------------------------------- |
-| `status`  | enum   | `complete` or `in-progress` (Yggdrasil only)             |
+| `status`  | enum   | `complete` (finalized or promoted) or `in-progress` (Yggdrasil only) |
 | `keyword` | string | Case-insensitive search in name, title and problem text  |
 | `source`  | enum   | `yggdrasil` (default), `cc` (Claude Code orphans), `all` |
 | `limit`   | number | Max results (default 20, max 50)                         |
@@ -325,7 +337,7 @@ Promote a Claude Code plan file to the Yggdrasil index. Renames to `YYYYMMDD-{na
 
 ### archive_plans
 
-Move old plans to `archive/YYYY/` subdirectory. Default mode is dry run (preview only).
+Move old plans to `archive/YYYY/` subdirectory. Default mode is dry run (preview only). `dryRun: false` needs a filter, and `source: "all"` alone does not count as one. A taken name in the archive gets a number (`archivedAs`); nothing there is overwritten.
 
 | Parameter    | Type    | Description                                            |
 | ------------ | ------- | ------------------------------------------------------ |
@@ -430,6 +442,7 @@ This repository is public. Tracked files describe procedures in terms of environ
 | lib.ts         | ~97%                              |
 | planning.ts    | ~97%                              |
 | persistence.ts | ~97%                              |
+| index-lock.ts  | ~98%                              |
 | index.ts       | Excluded (MCP server bootstrap)   |
 | **Target**     | **90%+ overall** (enforced in CI) |
 
@@ -503,17 +516,6 @@ After any override change, regenerate the lockfile and confirm with `pnpm instal
 ## Version History
 
 See [CHANGELOG.md](CHANGELOG.md) for the full version history.
-
-## Roadmap
-
-See `plans/20260130-yggdrasil-roadmap.md` for the 5-phase roadmap:
-
-1. ~~**v1.0** - Core enhancements~~ (complete)
-2. ~~**v1.1** - Symbiotic plans integration, descriptive naming, plan lifecycle tools~~ (complete)
-3. ~~**v1.2** - Claude Desktop Extension (`.mcpb`) distribution via `packages.henrychong.com`~~ (complete)
-4. **v1.3** - Differentiation (Mermaid export, thought history retrieval, self-evaluation)
-5. **v2.0** - Multi-agent evaluation (cross-model verification)
-6. **v2.5** - Advanced orchestration (n8n, MCTS)
 
 ## Troubleshooting
 

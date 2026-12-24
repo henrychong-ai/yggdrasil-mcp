@@ -238,7 +238,7 @@ jobs:
           region=auto
           EOF
 
-      - name: Upload .mcpb + .zip + checksums to R2 (versioned + latest)
+      - name: Upload .mcpb + .zip + checksums + install page to R2 (versioned + latest)
         env:
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
@@ -271,8 +271,12 @@ jobs:
 
           r2_put "SHA256SUMS"                                          "SHA256SUMS"                            text/plain      "$LATEST"
 
+          # The install page describes the current tools, so it ships with them.
+          r2_put "mcpb/install.html"                                   "install.html"                          "text/html; charset=utf-8" "$LATEST"
+
           echo "✅ Uploaded to R2:"
           echo "   https://packages.henrychong.com/yggdrasil-mcp/${MCPB_BASE}"
           echo "   https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.mcpb"
           echo "   https://packages.henrychong.com/yggdrasil-mcp/${ZIP_BASE}"
           echo "   https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.zip"
+          echo "   https://packages.henrychong.com/yggdrasil-mcp/install.html"

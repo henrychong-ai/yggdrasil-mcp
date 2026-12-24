@@ -830,9 +830,9 @@ describe('PersistenceManager', () => {
     });
   });
 
-  // ─── rebuildIndex ───────────────────────────────────────────────────────
+  // ─── index repair ───────────────────────────────────────────────────────
 
-  describe('rebuildIndex', () => {
+  describe('index repair', () => {
     it('should rebuild index from JSONL files', async () => {
       // Write two JSONL session files directly
       const session1 = makeSession({
@@ -870,7 +870,7 @@ describe('PersistenceManager', () => {
       });
       await writeFile(path.join(tempDir, 'dp-rebuild2.jsonl'), event2Init + '\n', 'utf8');
 
-      const index = await pm.rebuildIndex();
+      const index = await pm.readIndex();
 
       expect(index['dp-rebuild1']).toBeDefined();
       expect(index['dp-rebuild1']?.problem).toBe('Rebuild test 1');
@@ -898,7 +898,7 @@ describe('PersistenceManager', () => {
       await writeFile(path.join(tempDir, 'dp-withmd.jsonl'), event + '\n', 'utf8');
       await writeFile(path.join(tempDir, '20260206-dp-withmd.md'), '# Plan', 'utf8');
 
-      const index = await pm.rebuildIndex();
+      const index = await pm.readIndex();
       expect(index['dp-withmd']?.filePaths.markdown).toBe('20260206-dp-withmd.md');
     });
 
@@ -915,7 +915,7 @@ describe('PersistenceManager', () => {
       });
       await writeFile(path.join(tempDir, 'dp-valid.jsonl'), validEvent + '\n', 'utf8');
 
-      const index = await pm.rebuildIndex();
+      const index = await pm.readIndex();
       expect(index['dp-valid']).toBeDefined();
       expect(index['dp-corrupt']).toBeUndefined();
       expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('dp-corrupt'));
@@ -932,7 +932,7 @@ describe('PersistenceManager', () => {
       });
       await writeFile(path.join(tempDir, 'dp-persisted.jsonl'), event + '\n', 'utf8');
 
-      await pm.rebuildIndex();
+      await pm.readIndex();
 
       // Read index directly from disk
       const indexContent = await readFile(path.join(tempDir, 'yggdrasil-plans-index.json'), 'utf8');
@@ -941,7 +941,7 @@ describe('PersistenceManager', () => {
     });
 
     it('should return empty object when plans directory is empty', async () => {
-      const index = await pm.rebuildIndex();
+      const index = await pm.readIndex();
       expect(index).toEqual({});
     });
 
@@ -950,7 +950,7 @@ describe('PersistenceManager', () => {
       vi.stubEnv('YGGDRASIL_PLANS_DIR', '/nonexistent/impossible/path');
       const badPm = new PersistenceManager();
 
-      const index = await badPm.rebuildIndex();
+      const index = await badPm.readIndex();
       expect(index).toEqual({});
       consoleSpy.mockRestore();
     });

@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
+## v2.0.0 (2026-12-24) — Safe plan storage
+
+Restart every client that runs Yggdrasil after you update. Older versions don't use the new index lock, so one that is still running can overwrite entries that the new version saved.
+
+### Breaking
+
+- `archive_plans`: `dryRun: false` now needs a filter: `olderThan`, `sessionIds`, or a `source` of `yggdrasil`, `cc` or `promoted`. Without one, or with `source: "all"` alone, the call returns an error and moves nothing. Before, it archived every plan, active sessions included. Previews work as before.
+
+### Fixed
+
+- Saves from several processes no longer lose each other's entries in the plans index. A crashed process does not block the others, and a save never takes the lock from a running one: it gives up after 10 seconds, and the session is added from its log later.
+- A damaged index no longer loses the plans that were in it. The next use rebuilds it from the session logs and carries over the promoted plans that can still be read. The damaged file is kept as `yggdrasil-plans-index.damaged-….json`.
+- Sessions that are on disk but missing from the index come back. The first use of a plan tool, or the first saved plan, after the update adds them, so `list_plans` can show many more sessions than before. Session files are not changed. A session whose Markdown plan exists but whose entry still said "in progress" is corrected too.
+- `archive_plans` no longer overwrites a file of the same name in the archive. The new file gets a number, and the result lists the new names in `archivedAs`.
+- `list_plans`: promoted plans count as `complete`, not `in-progress`.
+- An index file that exists but cannot be read is reported. Before, it was treated as empty and could be replaced.
+- README: correct the plugin command (`--plugin-url`), say where older versions are kept, and drop claims about features that do not exist.
+
+### Changed
+
+- Every release uploads the install page together with the bundles.
+
+### Removed
+
+- The public roadmap.
+
 ## v1.3.7 (2026-12-24) — Pin pnpm to the Dependabot version
 
 ### Changed
