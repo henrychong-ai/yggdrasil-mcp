@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## v2.0.1 (2026-12-24) — Clean shutdown, contained pre-releases
+
+### Fixed
+
+- The server stops cleanly on SIGTERM and SIGINT. It stops reading requests, finishes the saves and answers in progress, and exits, after 5 seconds at most. Before, the signal could cut off a save, and a container ignored it until `docker stop` killed the server.
+- A pre-release no longer replaces the public `latest` downloads, `SHA256SUMS` and the install page, and its GitHub Release is marked as a pre-release. npm already kept pre-releases under `next`.
+
+### Changed
+
+- A stable release uploads all its versioned files before it replaces the `latest` downloads.
+
 ## v2.0.0 (2026-12-24) — Safe plan storage
 
 Restart every client that runs Yggdrasil after you update. Older versions don't use the new index lock, so one that is still running can overwrite entries that the new version saved.

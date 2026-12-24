@@ -21,7 +21,7 @@ gh run watch
 CI fans out to two parallel jobs after the `build` job succeeds:
 
 1. **`publish`** — npm publish via OIDC + SLSA provenance
-2. **`release-mcpb`** — builds `.mcpb` + `.zip`, attaches to GitHub Release, uploads to R2 with the install page
+2. **`release-mcpb`** — builds `.mcpb` + `.zip`, attaches to GitHub Release, uploads to R2 with the install page (a pre-release uploads its versioned files only)
 
 ## Verification after CI
 
@@ -156,7 +156,7 @@ op run --env-file=.env.release.local -- bash -c '
 '
 
 # Same for .zip + sidecars; regenerate latest sidecar with correct filename ref
-# (see ci-cd.yml release-mcpb job for exact pattern)
+# (see scripts/r2-upload.sh and the ci-cd.yml release-mcpb job for exact pattern)
 ```
 
 R2 cache TTL is 5 minutes — propagation is fast.
@@ -204,13 +204,16 @@ Pre-release versions (any semver containing `-`, e.g. `1.2.1-rc.0`) auto-publish
 
 Build artefacts:
 - `.mcpb` and `.zip` still ship to R2 + GitHub Release with the full version string (`yggdrasil-mcp-1.2.1-rc.0.{mcpb,zip}`)
-- The `-latest.{mcpb,zip}` pointers and `install.html` on R2 are STILL updated by every release including pre-releases — be careful: if you tag a pre-release, the public `henrychong.com/yggdrasil-latest` vanity redirect will start pointing at the pre-release until the next stable tag
+- The GitHub Release is marked as a pre-release, so GitHub keeps showing the last stable one as "Latest"
+- Nothing "latest" moves on R2: the `-latest` files, `SHA256SUMS` and `install.html` stay as the last stable release left them. The checks for them under "Verification after CI" apply to stable releases only
+
+`scripts/release-channel.sh` decides this for npm, GitHub and R2: `X.Y.Z` is stable, `X.Y.Z-<id>` is a pre-release, and any other tag fails the release. `scripts/r2-upload.sh` does the R2 upload. Both are tested in `__tests__/release-channel.test.ts`. After a pre-release, check that nothing moved: `npm view yggdrasil-mcp dist-tags`, `gh release list` and the R2 `latest` files.
 
 ## R2 retention (manual prune on release)
 
 Per the policy in `CLAUDE.md` → "R2 Retention Policy": after a successful release upload, prune versioned R2 artefacts older than 90 days. Always retain the latest version's artefacts regardless of age. Never touch `latest.*` pointers or `SHA256SUMS` aggregations. The pruned artefacts remain available via GitHub Release (`github.com/henrychong-ai/yggdrasil-mcp/releases/download/vX.Y.Z/...`).
 
-The procedure is `scripts/r2-prune.sh`. Run it AFTER a successful release (the latest pointer has been repointed), from the repo root, on the checkout of the released version. It needs the variables from "Maintainer credentials".
+The procedure is `scripts/r2-prune.sh`. Run it AFTER a successful release (the latest pointer has been repointed), from the repo root, on the checkout of the latest stable release. On a pre-release checkout the script would keep the pre-release and could select the stable version. It needs the variables from "Maintainer credentials".
 
 ```bash
 # 1. Dry run: lists the prefix and prints the prune candidates. Deletes nothing.
@@ -229,7 +232,7 @@ op run --env-file=.env.release.local -- scripts/r2-prune.sh --apply
 - The filter is intentionally conservative: it excludes anything containing `latest` or `SHA256SUMS`, it never selects the version in `package.json` (so the current version's full asset set — `.mcpb`, `.zip`, `.mcpb.sha256`, `.zip.sha256` — is preserved whatever its age), and it only selects objects uploaded before the cutoff, today (UTC) minus 90 days.
 - Pre-release artefacts (`-rc.0`, `-beta.1`) WILL be pruned by this filter once they age past 90 days. That is intentional — pre-releases are transient.
 - **The script refuses rather than guesses.** It exits non-zero, selecting nothing, when the listing is truncated (more than one page), is not a listing at all (an error document, an empty body, a non-200 response), has an object without a readable upload date, or holds no artefact for the `package.json` version (wrong checkout, or a version bumped but not released yet).
-- **Tool choice**: `curl --aws-sigv4` (curl 7.75 or newer) for both the list and the delete calls, through R2's S3-compatible API with the one key pair. No `aws` CLI and no `wrangler` are involved, and no Cloudflare API token: an earlier version of this procedure deleted through `wrangler r2 object delete`, and that step never worked. The `aws s3 cp` calls in Scenario 4 and in `ci-cd.yml`'s `release-mcpb` job are the remaining uses of the AWS CLI.
+- **Tool choice**: `curl --aws-sigv4` (curl 7.75 or newer) for both the list and the delete calls, through R2's S3-compatible API with the one key pair. No `aws` CLI and no `wrangler` are involved, and no Cloudflare API token: an earlier version of this procedure deleted through `wrangler r2 object delete`, and that step never worked. The `aws s3 cp` calls in Scenario 4 and in `scripts/r2-upload.sh` are the remaining uses of the AWS CLI.
 - The key pair reaches `curl` on standard input, so it is in no argument list and in no file.
 - **Testing the selection offline**: `scripts/r2-prune.sh --list-file <saved-listing.xml>` selects from a saved ListObjectsV2 response without credentials or network, and cannot be combined with `--apply`. `__tests__/r2-prune.test.ts` covers the selection and the delete loop this way.
 

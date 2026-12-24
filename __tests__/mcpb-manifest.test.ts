@@ -221,11 +221,6 @@ describe('MCPB manifest', () => {
 describe('install page', () => {
   const page = readFileSync(resolve(process.cwd(), 'mcpb/install.html'), 'utf8');
 
-  it('is uploaded by every release, so that the live page cannot go stale', () => {
-    const workflow = readFileSync(resolve(process.cwd(), '.github/workflows/ci-cd.yml'), 'utf8');
-    expect(workflow).toMatch(/r2_put "mcpb\/install\.html" +"install\.html" +"text\/html/);
-  });
-
   it('names sequential_thinking only to say which models should not use it', () => {
     const mentions = page.split('\n').filter((line) => line.includes('sequential_thinking'));
     expect(mentions).toHaveLength(1);

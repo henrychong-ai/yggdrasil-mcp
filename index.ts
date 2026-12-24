@@ -17,7 +17,7 @@ import { DeepPlanningServer } from './planning.js';
 
 const server = new McpServer({
   name: 'sequential-thinking-server',
-  version: '2.0.0',
+  version: '2.0.1',
 });
 
 const thinkingServer = new SequentialThinkingServer();
@@ -373,9 +373,36 @@ Removes archived entries from the Yggdrasil index.`,
   }
 );
 
+// ─── Shutdown ──────────────────────────────────────────────────────────────
+
+/** Longest wait for work in hand. `docker stop` kills the container after 10 seconds. */
+const SHUTDOWN_LIMIT_MS = 5000;
+
+let stopping = false;
+
+/**
+ * Stop reading requests. Node then exits by itself, with code 0, as soon as the running saves and
+ * answers are done, so there is no list of pending work to keep. Repeated signals are ignored: a
+ * wrapper such as npx can pass on a signal that the terminal has already sent to this process.
+ */
+function shutDown(signal: NodeJS.Signals): void {
+  if (stopping) return;
+  stopping = true;
+  process.stdin.pause();
+  setTimeout(() => {
+    console.error(
+      `[yggdrasil] ${signal}: work was still running after ${String(SHUTDOWN_LIMIT_MS / 1000)} seconds. Exiting without it.`
+    );
+    process.exit(1);
+  }, SHUTDOWN_LIMIT_MS).unref();
+}
+
 // ─── Server Bootstrap ──────────────────────────────────────────────────────
 
 async function runServer() {
+  // As process 1 in a container, a process without these handlers ignores both signals.
+  process.on('SIGTERM', shutDown);
+  process.on('SIGINT', shutDown);
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error('Sequential Thinking MCP Server running on stdio');

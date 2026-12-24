@@ -127,6 +127,8 @@ yggdrasil-mcp/
 │   ├── cowork-plugin-manifest.test.ts # Cowork plugin manifest validation suite
 │   ├── verify-mcpb.test.ts         # Bundle check suite (small bundles zipped at test time)
 │   ├── r2-prune.test.ts            # scripts/r2-prune.sh against generated listings (offline)
+│   ├── release-channel.test.ts     # Stable or pre-release, and what each uploads to R2 (fake aws)
+│   ├── shutdown.test.ts            # Stops the built server with SIGTERM and SIGINT
 │   └── check-public-sanitization.test.ts # Public-content gate suite
 ├── mcpb/                    # Claude Desktop Extension assets
 │   ├── manifest.json        # MCPB manifest (manifest_version 0.3)
@@ -142,6 +144,8 @@ yggdrasil-mcp/
 │   ├── build-mcpb.sh         # .mcpb bundle build (pinned @anthropic-ai/mcpb, hoisted node_modules)
 │   ├── verify-mcpb.mjs       # Bundle check: extract, start, initialize + tools/list (pnpm verify:mcpb)
 │   ├── build-cowork-plugin.sh # Cowork/Code plugin ZIP build
+│   ├── release-channel.sh    # Says whether a version is stable or a pre-release
+│   ├── r2-upload.sh          # R2 upload of a release; only a stable one moves "latest"
 │   ├── r2-prune.sh           # R2 retention prune (dry run by default, --apply deletes)
 │   └── check-public-sanitization.mjs # Public-content gate (pnpm public:check)
 ├── dist/                    # Compiled TypeScript output (npm package)
@@ -308,6 +312,10 @@ Duplicate names on the same day are rejected. Names are sanitized to kebab-case 
 - **Not repaired:** a finalize update that was lost for a session finalized with `format: "json"`. It has no Markdown file to reveal it, and its entry stays in progress.
 - **Tests use temporary directories only** (`__tests__/test-isolation.test.ts`).
 
+## Shutdown
+
+On SIGTERM or SIGINT, `shutDown()` in `index.ts` pauses stdin, and Node exits with code 0 once the running saves and answers are done. After 5 seconds it exits with code 1. This works only while nothing else keeps the process alive: `unref()` any timer or handle that is not work in hand.
+
 ## Plan Management Tools (v1.1.0)
 
 ### list_plans
@@ -398,7 +406,8 @@ curl -s "https://raw.githubusercontent.com/modelcontextprotocol/servers/main/src
 - **Trigger**: Only on version tags (e.g., `v1.2.2`).
 - **Authentication**: **OIDC trusted publisher** (configured on npmjs.org as of v1.2.1) — no `NPM_TOKEN` secret in the repo. The `publish` job declares `id-token: write` permissions and authenticates via the short-lived OIDC token validated by npmjs.org.
 - **Provenance**: `npm publish --provenance` emits a Sigstore-signed SLSA build attestation; the npmjs.org package page shows the "Verified" badge.
-- **Dist-tag handling**: stable releases (`X.Y.Z`) publish under `latest`. Pre-releases (any semver containing `-`, e.g. `1.2.1-rc.0`) publish under `next` instead — protects `npm install yggdrasil-mcp` consumers from accidentally getting pre-release code.
+- **Pre-releases never move "latest"**: not on npm, GitHub or R2. `scripts/release-channel.sh` makes the decision for all three; do not test for a `-` anywhere else.
+- **Dist-tag handling**: stable releases (`X.Y.Z`) publish under `latest`. Pre-releases (`X.Y.Z-<id>`, e.g. `1.2.1-rc.0`) publish under `next` instead — protects `npm install yggdrasil-mcp` consumers from accidentally getting pre-release code.
 - **Version Check**: Tag must match `package.json` version (verified by the workflow before publish).
 - **Install discipline (privileged jobs)**: `pnpm install --frozen-lockfile --ignore-scripts` (no lifecycle scripts under elevated permissions). `cache: 'pnpm'` deliberately dropped from `publish` + `release-mcpb` jobs (cache-poisoning defense — see v1.2.1 changelog).
 

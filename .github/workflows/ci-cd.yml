@@ -125,11 +125,12 @@ jobs:
         # Authenticates via OIDC (Trusted Publisher configured on npmjs.org for this repo + workflow);
         # no NODE_AUTH_TOKEN secret needed. --provenance produces a Sigstore-signed SLSA build
         # attestation visible as the "Verified" badge on the npmjs.org package page.
-        # Pre-release versions (containing "-", e.g. "1.2.1-rc.0") publish under the "next"
-        # dist-tag so they don't replace "latest" for `npm install yggdrasil-mcp` consumers.
+        # Pre-release versions (e.g. "1.2.1-rc.0") publish under the "next" dist-tag so they
+        # don't replace "latest" for `npm install yggdrasil-mcp` consumers.
         run: |
           VERSION="$(node -p "require('./package.json').version")"
-          if [[ "$VERSION" == *-* ]]; then
+          CHANNEL="$(bash scripts/release-channel.sh "$VERSION")"
+          if [ "$CHANNEL" = prerelease ]; then
             echo "Pre-release detected: publishing v${VERSION} with --tag next"
             npm publish --access public --provenance --tag next
           else
@@ -185,11 +186,21 @@ jobs:
           fi
           echo "✅ Built $FILE matches tag v${TAG_VERSION}"
 
+      - name: Choose the release channel (stable or prerelease)
+        # Only a stable release may move "latest" on GitHub and R2.
+        id: channel
+        run: |
+          CHANNEL="$(bash scripts/release-channel.sh "${GITHUB_REF#refs/tags/v}")"
+          echo "channel=${CHANNEL}" | tee -a "$GITHUB_OUTPUT"
+
       - name: Aggregate SHA256SUMS + generate latest-pointer sidecars
         # Reuses the per-artefact .sha256 sidecars produced by build-mcpb.sh / build-cowork-plugin.sh
         # — no re-hashing. The latest-pointer rewrite is load-bearing: without it,
         # `shasum -a 256 -c yggdrasil-mcp-latest.mcpb.sha256` fails because the versioned sidecar
         # references yggdrasil-mcp-<version>.mcpb, not the file the user downloaded.
+        # A pre-release is never "latest", so it gets no latest-pointer sidecars.
+        env:
+          CHANNEL: ${{ steps.channel.outputs.channel }}
         run: |
           set -euo pipefail
           MCPB_SIDECAR="$(ls dist-mcpb/yggdrasil-mcp-*.mcpb.sha256)"
@@ -201,15 +212,17 @@ jobs:
           { awk -v p="dist-mcpb/"   '{print $1"  "p$2}' "$MCPB_SIDECAR"
             awk -v p="dist-cowork/" '{print $1"  "p$2}' "$ZIP_SIDECAR"; } > SHA256SUMS
 
-          # Latest-pointer sidecars with correct filename inside body
-          printf '%s  yggdrasil-mcp-latest.mcpb\n' "$MCPB_SHA" > dist-mcpb/yggdrasil-mcp-latest.mcpb.sha256
-          printf '%s  yggdrasil-mcp-latest.zip\n'  "$ZIP_SHA"  > dist-cowork/yggdrasil-mcp-latest.zip.sha256
-
           echo "─── SHA256SUMS (aggregate) ───"
           cat SHA256SUMS
-          echo "─── latest sidecars ───"
-          cat dist-mcpb/yggdrasil-mcp-latest.mcpb.sha256
-          cat dist-cowork/yggdrasil-mcp-latest.zip.sha256
+
+          if [ "$CHANNEL" = stable ]; then
+            # Latest-pointer sidecars with correct filename inside body
+            printf '%s  yggdrasil-mcp-latest.mcpb\n' "$MCPB_SHA" > dist-mcpb/yggdrasil-mcp-latest.mcpb.sha256
+            printf '%s  yggdrasil-mcp-latest.zip\n'  "$ZIP_SHA"  > dist-cowork/yggdrasil-mcp-latest.zip.sha256
+            echo "─── latest sidecars ───"
+            cat dist-mcpb/yggdrasil-mcp-latest.mcpb.sha256
+            cat dist-cowork/yggdrasil-mcp-latest.zip.sha256
+          fi
 
       - name: Attach .mcpb + .zip + SHA256SUMS to GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
@@ -221,6 +234,8 @@ jobs:
             dist-cowork/*.sha256
             SHA256SUMS
           generate_release_notes: true
+          # GitHub never shows a pre-release as the repository's "latest" release.
+          prerelease: ${{ steps.channel.outputs.channel == 'prerelease' }}
 
       - name: Configure AWS CLI for Cloudflare R2
         env:
@@ -238,45 +253,7 @@ jobs:
           region=auto
           EOF
 
-      - name: Upload .mcpb + .zip + checksums + install page to R2 (versioned + latest)
+      - name: Upload to R2 (versioned files; stable releases also move latest)
         env:
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: |
-          set -euo pipefail
-          TAG_VERSION="${GITHUB_REF#refs/tags/v}"
-          MCPB_BASE="yggdrasil-mcp-${TAG_VERSION}.mcpb"
-          ZIP_BASE="yggdrasil-mcp-${TAG_VERSION}.zip"
-          MCPB_FILE="dist-mcpb/${MCPB_BASE}"
-          ZIP_FILE="dist-cowork/${ZIP_BASE}"
-          IMMUTABLE="public, max-age=31536000, immutable"
-          LATEST="public, max-age=300"
-          [ -f "$MCPB_FILE" ] || { echo "missing $MCPB_FILE"; exit 1; }
-          [ -f "$ZIP_FILE"  ] || { echo "missing $ZIP_FILE";  exit 1; }
-
-          r2_put() {
-            # $1=local path, $2=R2 key, $3=content-type, $4=cache-control
-            aws s3 cp "$1" "s3://packages/yggdrasil-mcp/$2" \
-              --endpoint-url "$R2_ENDPOINT" --content-type "$3" --cache-control "$4"
-          }
-
-          r2_put "$MCPB_FILE"                                          "${MCPB_BASE}"                          application/zip "$IMMUTABLE"
-          r2_put "dist-mcpb/${MCPB_BASE}.sha256"                       "${MCPB_BASE}.sha256"                   text/plain      "$IMMUTABLE"
-          r2_put "$MCPB_FILE"                                          "yggdrasil-mcp-latest.mcpb"             application/zip "$LATEST"
-          r2_put "dist-mcpb/yggdrasil-mcp-latest.mcpb.sha256"          "yggdrasil-mcp-latest.mcpb.sha256"      text/plain      "$LATEST"
-
-          r2_put "$ZIP_FILE"                                           "${ZIP_BASE}"                           application/zip "$IMMUTABLE"
-          r2_put "dist-cowork/${ZIP_BASE}.sha256"                      "${ZIP_BASE}.sha256"                    text/plain      "$IMMUTABLE"
-          r2_put "$ZIP_FILE"                                           "yggdrasil-mcp-latest.zip"              application/zip "$LATEST"
-          r2_put "dist-cowork/yggdrasil-mcp-latest.zip.sha256"         "yggdrasil-mcp-latest.zip.sha256"       text/plain      "$LATEST"
-
-          r2_put "SHA256SUMS"                                          "SHA256SUMS"                            text/plain      "$LATEST"
-
-          # The install page describes the current tools, so it ships with them.
-          r2_put "mcpb/install.html"                                   "install.html"                          "text/html; charset=utf-8" "$LATEST"
-
-          echo "✅ Uploaded to R2:"
-          echo "   https://packages.henrychong.com/yggdrasil-mcp/${MCPB_BASE}"
-          echo "   https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.mcpb"
-          echo "   https://packages.henrychong.com/yggdrasil-mcp/${ZIP_BASE}"
-          echo "   https://packages.henrychong.com/yggdrasil-mcp/yggdrasil-mcp-latest.zip"
-          echo "   https://packages.henrychong.com/yggdrasil-mcp/install.html"
+        run: bash scripts/r2-upload.sh "${GITHUB_REF#refs/tags/v}"
