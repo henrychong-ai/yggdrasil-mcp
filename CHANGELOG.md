@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.3.7 (2026-12-24) — Pin pnpm to the Dependabot version
+
+### Changed
+
+- Pin pnpm 12.22.0 instead of 12.30.1. Dependabot's npm jobs fail when a project pins a pnpm 12 version other than the one in Dependabot's image ([dependabot-core #17187](https://github.com/dependabot/dependabot-core/issues/17187)). No dependency version changes.
+
 ## v1.3.6 (2026-12-24) — pnpm 12
 
 ### Changed

@@ -480,6 +480,8 @@ v1.2.9).
 - A dependency with an unreviewed build script fails the install (`strictDepBuilds`). No dependency has one today, so there is no `allowBuilds` list.
 - `pnpm-lock.yaml` starts with a second YAML document that records pnpm's own version and binary hashes. Commit it with the rest.
 
+**pnpm is pinned to 12.22.0 on purpose, not to the newest 12.x.** It is the version in Dependabot's updater image, and every npm Dependabot job fails on any other pnpm 12 pin ([dependabot-core #17187](https://github.com/dependabot/dependabot-core/issues/17187)). Until that is fixed, move the pin only when the image moves: a Dependabot job log shows its version as "Installed version of pnpm".
+
 **pnpm overrides do NOT apply to auto-installed peers.** `vite` reaches the tree only as an auto-installed peer of `vitest`, so an override for `vite` alone is silently ignored — resolution stays put even after deleting `pnpm-lock.yaml` and purging the pnpm metadata cache. Any transitive that arrives only as an auto-installed peer must be declared as a **direct devDependency** for its override to bind. Symptom: one override does nothing while every other override in the same block applies.
 
 **Bound every override that shadows an exact upstream pin.** An unbounded `>=X` override can float a transitive to a new major with no error: while `wrangler` was a devDependency, `miniflare` pinned `undici` at exactly `7.28.0` and an unbounded `undici: ">=7.28.0"` override floated the tree to undici **8.9.0**. Prefer `>=X <MAJOR+1` for any override on a package the tooling pins precisely (`fast-uri`).
