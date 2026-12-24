@@ -1,6 +1,16 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * Validates the MCPB manifest at `mcpb/manifest.json` against the
@@ -13,6 +23,7 @@ import { describe, expect, it } from 'vitest';
 const manifestPath = resolve(process.cwd(), 'mcpb/manifest.json');
 const iconPath = resolve(process.cwd(), 'mcpb/icon.png');
 const packagePath = resolve(process.cwd(), 'package.json');
+const mcpbCliPath = resolve(process.cwd(), 'node_modules/@anthropic-ai/mcpb/dist/cli/cli.js');
 
 type Manifest = {
   manifest_version: string;
@@ -161,6 +172,48 @@ describe('MCPB manifest', () => {
       expect(header[1]).toBe(0x50);
       expect(header[2]).toBe(0x4e);
       expect(header[3]).toBe(0x47);
+    });
+  });
+
+  // The bundler declares zod 3 and runs on zod 4 through a pnpm override. These cases
+  // fail if that pairing stops accepting our manifest or stops rejecting bad ones.
+  describe('bundler validation (mcpb validate)', () => {
+    let dir: string;
+
+    beforeAll(() => {
+      dir = mkdtempSync(join(tmpdir(), 'yggdrasil-manifest-'));
+      copyFileSync(iconPath, join(dir, 'icon.png'));
+    });
+
+    afterAll(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    function validate(changes: Record<string, unknown>): { status: number | null; output: string } {
+      const file = join(dir, 'manifest.json');
+      writeFileSync(file, JSON.stringify({ ...loadManifest(), ...changes }));
+      const run = spawnSync(process.execPath, [mcpbCliPath, 'validate', file], {
+        encoding: 'utf8',
+      });
+      return { status: run.status, output: run.stdout + run.stderr };
+    }
+
+    it('accepts the source manifest', () => {
+      const { status, output } = validate({});
+      expect(output).toContain('Manifest schema validation passes!');
+      expect(status).toBe(0);
+    });
+
+    it.each([
+      ['a missing required field', { server: undefined }, 'server: '],
+      ['an invalid URL', { homepage: 'not a url' }, 'homepage: '],
+      ['a wrongly typed list entry', { keywords: ['mcp', 1] }, 'keywords.1: '],
+      ['an unknown field', { unknown_field: true }, 'unknown_field'],
+    ])('rejects %s and names it', (_case, changes, expected) => {
+      const { status, output } = validate(changes);
+      expect(output).toContain('Manifest validation failed');
+      expect(output).toContain(expected);
+      expect(status).toBe(1);
     });
   });
 });

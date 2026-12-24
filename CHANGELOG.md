@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.3.3 (2026-12-24) — Bundle builder on patched Zod
+
+### Security
+
+- Run the development-only bundle builder `@anthropic-ai/mcpb` on Zod 4.6.7 through a scoped override, for [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5). This removes the last Zod 3 copy from the lockfile, and the full audit is clean. The published package and bundles already used Zod 4.6.7.
+
+### Added
+
+- Tests that run `mcpb validate` on the source manifest and on four broken ones.
+
 ## v1.3.2 (2026-12-24) — Dependency maintenance
 
 ### Security
