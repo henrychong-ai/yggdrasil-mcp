@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.3.2 (2026-12-24) — Dependency maintenance
+
+### Security
+
+- Raise the `hono` override floor to 4.13.26 for [GHSA-fchq-xxfc-3c5m](https://github.com/advisories/GHSA-fchq-xxfc-3c5m) (low). The flaw is in the AWS Lambda adapters, which this stdio server does not use. The lockfile resolves 4.13.28.
+
+### Changed
+
+- Update the MCP SDK to 1.32.3.
+- Update Biome to 2.6.12, lint-staged to 17.7.1 and Oxlint to 1.99.0, and refresh the in-range transitive packages.
+- Pin `softprops/action-gh-release` to the verified 3.0.6 release commit.
+
 ## v1.3.1 (2026-12-22) — Changelog clean-up
 
 - Trim maintainer-only infrastructure notes from the v1.2.0 entry. The package itself works the same as v1.3.0.
