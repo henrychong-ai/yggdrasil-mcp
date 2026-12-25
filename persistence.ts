@@ -31,6 +31,16 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { withIndexLock } from './index-lock.js';
+import {
+  APPEND,
+  isPlainName,
+  isTaken,
+  NOT_A_PLAIN_NAME,
+  planPath,
+  READ,
+  REPLACE,
+  readTextSync,
+} from './plan-paths.js';
 import type { PlanningSession } from './planning.js';
 
 // ─── Base62 ID Generation ────────────────────────────────────────────────────
@@ -115,7 +125,7 @@ function matchesKeyword(text: string, keyword: string): boolean {
  */
 export function extractMarkdownTitle(filePath: string, fallback: string): string {
   try {
-    const content = readFileSync(filePath, 'utf8').slice(0, 1024);
+    const content = readTextSync(filePath).slice(0, 1024);
     const headingMatch = content.match(/^#\s+(.+)$/m);
     // `!`: capture group 1 is mandatory in the pattern, so it is set whenever the match succeeds.
     return headingMatch
@@ -148,13 +158,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isPlanIndexEntry(value: unknown): value is PlanIndexEntry {
+  if (!isRecord(value) || !isRecord(value['filePaths'])) return false;
+  const { jsonl, markdown } = value['filePaths'];
   return (
-    isRecord(value) &&
     typeof value['problem'] === 'string' &&
     typeof value['createdAt'] === 'string' &&
     typeof value['phase'] === 'string' &&
-    isRecord(value['filePaths']) &&
-    typeof value['filePaths']['jsonl'] === 'string'
+    (jsonl === '' || isPlainName(jsonl)) && // A promoted plan has no log.
+    (!markdown || isPlainName(markdown))
   );
 }
 
@@ -183,7 +194,7 @@ function parseIndex(text: string): { index: PlansIndex; damaged: boolean } {
     // Not JSON: salvaged below.
   }
   const usable = (entries ?? salvageEntries(text)).filter(
-    (pair): pair is [string, PlanIndexEntry] => isPlanIndexEntry(pair[1])
+    (pair): pair is [string, PlanIndexEntry] => isPlainName(pair[0]) && isPlanIndexEntry(pair[1])
   );
   return {
     index: Object.fromEntries(usable),
@@ -221,7 +232,7 @@ function numberedName(filename: string, n: number): string {
 /** The names under which to archive `files`: their own, or numbered so that none is taken. */
 function freeArchiveNames(archiveDir: string, files: string[]): string[] {
   let names = files;
-  for (let n = 2; names.some((name) => existsSync(path.join(archiveDir, name))); n++) {
+  for (let n = 2; names.some((name) => isTaken(archiveDir, name)); n++) {
     names = files.map((file) => numberedName(file, n));
   }
   return names;
@@ -312,6 +323,11 @@ export class PersistenceManager {
     return this.plansDir;
   }
 
+  /** The path of a file in the plans folder. Throws if the name is not plain or is that of a link. */
+  private pathOf(name: string): string {
+    return planPath(this.plansDir, name);
+  }
+
   /**
    * Check if a session ID already exists (in index, on disk as JSONL, or would
    * collide with an existing markdown filename from a promoted plan).
@@ -319,20 +335,20 @@ export class PersistenceManager {
    */
   public sessionExists(sessionId: string): boolean {
     try {
-      const content = readFileSync(path.join(this.plansDir, INDEX_FILENAME), 'utf8');
+      const content = readTextSync(this.pathOf(INDEX_FILENAME));
       const index = JSON.parse(content) as PlansIndex;
       if (index[sessionId]) return true;
     } catch {
       /* index missing/corrupt — fall through to file checks */
     }
-    if (existsSync(path.join(this.plansDir, `${sessionId}.jsonl`))) return true;
+    if (isTaken(this.plansDir, `${sessionId}.jsonl`)) return true;
 
     // Check if the derived markdown filename would collide with any existing file
     // (e.g., a promoted plan with the same YYYYMMDD-name.md)
     if (DESCRIPTIVE_SESSION_RE.test(sessionId)) {
       const datePrefix = sessionId.slice(3, 11); // extract YYYYMMDD from dp-YYYYMMDD-name
       const mdFilename = deriveMarkdownFilename(sessionId, datePrefix);
-      if (existsSync(path.join(this.plansDir, mdFilename))) return true;
+      if (isTaken(this.plansDir, mdFilename)) return true;
     }
     return false;
   }
@@ -371,7 +387,7 @@ export class PersistenceManager {
         session,
       };
       const line = JSON.stringify(event) + '\n';
-      await appendFile(path.join(this.plansDir, `${session.sessionId}.jsonl`), line, 'utf8');
+      await appendFile(this.pathOf(`${session.sessionId}.jsonl`), line, { flag: APPEND });
     } catch (error) {
       console.error(
         `[yggdrasil] Failed to write JSONL event: ${error instanceof Error ? error.message : String(error)}`
@@ -392,7 +408,7 @@ export class PersistenceManager {
       await this.ensureDir();
       const datePrefix = session.createdAt.slice(0, 10).replaceAll('-', '');
       const filename = deriveMarkdownFilename(session.sessionId, datePrefix);
-      await writeFile(path.join(this.plansDir, filename), markdownContent, 'utf8');
+      await writeFile(this.pathOf(filename), markdownContent, { flag: REPLACE });
     } catch (error) {
       console.error(
         `[yggdrasil] Failed to write Markdown plan: ${error instanceof Error ? error.message : String(error)}`
@@ -402,14 +418,14 @@ export class PersistenceManager {
 
   // ─── Plans Index ──────────────────────────────────────────────────────────
 
-  private get indexPath(): string {
-    return path.join(this.plansDir, INDEX_FILENAME);
+  private async readText(name: string): Promise<string> {
+    return readFile(this.pathOf(name), { encoding: 'utf8', flag: READ });
   }
 
   /** Read the index file as it is. Throws if it exists but cannot be read. */
   private async readIndexFile(): Promise<{ index: PlansIndex; damaged: boolean }> {
     try {
-      return parseIndex(await readFile(this.indexPath, 'utf8'));
+      return parseIndex(await this.readText(INDEX_FILENAME));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { index: {}, damaged: false };
       throw error;
@@ -443,7 +459,10 @@ export class PersistenceManager {
   private async findMissingEntries(index: PlansIndex): Promise<PlansIndex> {
     let files: Set<string>;
     try {
-      files = new Set(await readdir(this.plansDir));
+      const entries = await readdir(this.plansDir, { withFileTypes: true });
+      files = new Set(
+        entries.filter((e) => !e.isSymbolicLink() && isPlainName(e.name)).map((e) => e.name)
+      );
     } catch {
       return {}; // No plans directory yet
     }
@@ -478,13 +497,12 @@ export class PersistenceManager {
     file: string,
     sessionId: string
   ): Promise<PlanningSession | undefined> {
-    const filePath = path.join(this.plansDir, file);
     try {
-      const { size, mtimeMs } = await stat(filePath);
+      const { size, mtimeMs } = await stat(this.pathOf(file));
       const version = `${String(size)}:${String(mtimeMs)}`;
       if (this.unusableLogs.get(file) === version) return undefined;
 
-      const session = lastSession(await readFile(filePath, 'utf8'));
+      const session = lastSession(await this.readText(file));
       if (session?.sessionId === sessionId) return session;
       this.unusableLogs.set(file, version);
       console.error(`[yggdrasil] Skipping a log with no usable session: ${file}`);
@@ -520,7 +538,7 @@ export class PersistenceManager {
   /** Copy a damaged index aside before it is replaced. */
   private async keepDamagedIndex(): Promise<void> {
     const copy = `yggdrasil-plans-index.damaged-${String(Date.now())}-${generateId(4)}.json`;
-    await copyFile(this.indexPath, path.join(this.plansDir, copy), constants.COPYFILE_EXCL);
+    await copyFile(this.pathOf(INDEX_FILENAME), this.pathOf(copy), constants.COPYFILE_EXCL);
     console.error(`[yggdrasil] The plans index was damaged. Repaired it and kept a copy: ${copy}`);
   }
 
@@ -529,12 +547,12 @@ export class PersistenceManager {
    * The temporary name differs from the `.tmp` that versions before 2.0.0 write without a lock.
    */
   private async writeIndex(index: PlansIndex): Promise<void> {
-    const nextPath = `${this.indexPath}.next`;
+    const nextPath = this.pathOf(`${INDEX_FILENAME}.next`);
     await writeFile(nextPath, JSON.stringify(index, null, 2) + '\n', {
-      encoding: 'utf8',
+      flag: REPLACE,
       flush: true,
     });
-    await rename(nextPath, this.indexPath);
+    await rename(nextPath, this.pathOf(INDEX_FILENAME));
   }
 
   /**
@@ -560,20 +578,22 @@ export class PersistenceManager {
   /**
    * Load a planning session from its JSONL event log.
    * Reads the last event line and returns the full session object.
-   * Returns null if the session file doesn't exist or is corrupted.
+   * Returns null if the session file doesn't exist, is corrupted or holds another session.
    */
   public async loadSession(sessionId: string): Promise<PlanningSession | null> {
     try {
       // Ensure any fire-and-forget writes are flushed before reading
       await this.flush();
-      const filePath = path.join(this.plansDir, `${sessionId}.jsonl`);
-      const content = await readFile(filePath, 'utf8');
+      const content = await this.readText(`${sessionId}.jsonl`);
       const lines = content.trim().split('\n');
       const lastLine = lines.at(-1);
       if (!lastLine) return null;
 
-      const event = JSON.parse(lastLine) as { session: PlanningSession };
-      return event.session;
+      const { session } = JSON.parse(lastLine) as { session: PlanningSession };
+      // Later writes take their file names from the session, so these must be right too.
+      const isUsable =
+        session.sessionId === sessionId && isPlainName(markdownFilename(sessionId, session));
+      return isUsable ? session : null;
     } catch {
       return null;
     }
@@ -608,7 +628,8 @@ export class PersistenceManager {
         if (!file.endsWith('.md') || trackedMd.has(file)) continue;
 
         try {
-          const title = extractMarkdownTitle(path.join(this.plansDir, file), file);
+          const filePath = this.pathOf(file);
+          const title = extractMarkdownTitle(filePath, file);
 
           // Extract date from YYYYMMDD- filename prefix or file mtime
           const dateMatch = file.match(/^(\d{8})-/);
@@ -618,7 +639,7 @@ export class PersistenceManager {
             date = `${dateMatch[1]!.slice(0, 4)}-${dateMatch[1]!.slice(4, 6)}-${dateMatch[1]!.slice(6, 8)}`;
           } else {
             try {
-              date = statSync(path.join(this.plansDir, file)).mtime.toISOString().slice(0, 10);
+              date = statSync(filePath).mtime.toISOString().slice(0, 10);
             } catch {
               date = new Date().toISOString().slice(0, 10);
             }
@@ -626,7 +647,7 @@ export class PersistenceManager {
 
           orphans.push({ filename: file, title, date, source: 'cc' });
         } catch {
-          // Skip unreadable files
+          // Skip unreadable files, and links
         }
       }
 
@@ -761,26 +782,30 @@ export class PersistenceManager {
     sessionId: string,
     format: 'jsonl' | 'markdown' = 'markdown'
   ): Promise<{ found: boolean; content: string; format: string }> {
+    if (!isPlainName(sessionId)) return { found: false, content: NOT_A_PLAIN_NAME, format };
     const index = await this.readIndex();
     const entry = index[sessionId];
 
     if (!entry) {
       return { found: false, content: `No plan found with sessionId "${sessionId}".`, format };
     }
+    if (format === 'jsonl' && !entry.filePaths.jsonl) {
+      return { found: false, content: 'A promoted plan has no session log.', format };
+    }
 
     try {
       if (format === 'jsonl') {
-        const content = await readFile(path.join(this.plansDir, entry.filePaths.jsonl), 'utf8');
+        const content = await this.readText(entry.filePaths.jsonl);
         return { found: true, content, format: 'jsonl' };
       }
 
       if (entry.filePaths.markdown) {
-        const content = await readFile(path.join(this.plansDir, entry.filePaths.markdown), 'utf8');
+        const content = await this.readText(entry.filePaths.markdown);
         return { found: true, content, format: 'markdown' };
       }
 
       // Markdown not available (session not finalized), fall back to JSONL
-      const content = await readFile(path.join(this.plansDir, entry.filePaths.jsonl), 'utf8');
+      const content = await this.readText(entry.filePaths.jsonl);
       return { found: true, content, format: 'jsonl' };
     } catch (error) {
       return {
@@ -791,34 +816,17 @@ export class PersistenceManager {
     }
   }
 
-  // ─── Path Safety ────────────────────────────────────────────────────────
-
-  /**
-   * Assert that a resolved file path is contained within the plans directory.
-   * Prevents path traversal attacks (e.g., ../outside.md).
-   */
-  private assertContained(filePath: string): void {
-    const resolved = path.resolve(filePath);
-    const plansRoot = path.resolve(this.plansDir);
-    if (!resolved.startsWith(plansRoot + path.sep) && resolved !== plansRoot) {
-      throw new Error('Path traversal detected: filename must not escape the plans directory.');
-    }
-  }
-
   // ─── Plan Promotion ──────────────────────────────────────────────────────
 
   /**
    * Promote a CC-generated .md plan file: rename to YYYYMMDD-{name}.md and add to index.
-   * Throws on validation errors (file not found, already tracked, collision, path traversal).
+   * Throws on validation errors (file not found, already tracked, collision, not a plain name, a link).
    */
   public async promotePlan(
     filename: string,
     name: string
   ): Promise<{ oldFilename: string; newFilename: string; indexed: boolean }> {
-    const filePath = path.join(this.plansDir, filename);
-    this.assertContained(filePath);
-
-    if (!existsSync(filePath)) {
+    if (!existsSync(this.pathOf(filename))) {
       throw new Error(`File "${filename}" not found in plans directory.`);
     }
 
@@ -840,14 +848,14 @@ export class PersistenceManager {
       }
 
       // Get date from file mtime
+      const filePath = this.pathOf(filename);
       const { mtime } = await stat(filePath);
       const datePrefix = mtime.toISOString().slice(0, 10).replaceAll('-', '');
 
       const newFilename = `${datePrefix}-${kebabName}.md`;
-      const newFilePath = path.join(this.plansDir, newFilename);
 
       // Collision check
-      if (newFilename !== filename && existsSync(newFilePath)) {
+      if (newFilename !== filename && isTaken(this.plansDir, newFilename)) {
         throw new Error(
           `Target filename "${newFilename}" already exists. Choose a different name.`
         );
@@ -857,7 +865,7 @@ export class PersistenceManager {
 
       // Rename file
       if (newFilename !== filename) {
-        await rename(filePath, newFilePath);
+        await rename(filePath, this.pathOf(newFilename));
       }
 
       index[`promoted-${datePrefix}-${kebabName}`] = {
@@ -950,7 +958,11 @@ export class PersistenceManager {
     const candidates: Array<{ sessionId: string; entry: PlanIndexEntry }> = [];
 
     if (options.sessionIds) {
-      for (const sid of options.sessionIds) {
+      for (const [i, sid] of options.sessionIds.entries()) {
+        if (!isPlainName(sid)) {
+          skipped.push(`sessionIds[${String(i)}]: ${NOT_A_PLAIN_NAME}`);
+          continue;
+        }
         const entry = index[sid];
         if (entry) {
           candidates.push({ sessionId: sid, entry });
@@ -977,16 +989,21 @@ export class PersistenceManager {
 
     for (const { sessionId, entry } of candidates) {
       const { jsonl, markdown } = entry.filePaths;
-      const files = [jsonl, markdown].filter(
-        (file): file is string => !!file && existsSync(path.join(this.plansDir, file))
-      );
+      const year = entry.createdAt.slice(0, 4);
+      const names = [jsonl, markdown].filter((file): file is string => !!file);
+      const refusal = this.archiveRefusal(names, year);
+      if (refusal !== undefined) {
+        skipped.push(`${sessionId}: ${refusal}`);
+        continue;
+      }
 
+      const files = names.filter((file) => existsSync(this.pathOf(file)));
       if (files.length === 0) {
         skipped.push(`${sessionId}: no files found on disk`);
         continue;
       }
 
-      archived.push(await this.archiveFiles(sessionId, files, entry.createdAt.slice(0, 4), dryRun));
+      archived.push(await this.archiveFiles(sessionId, files, year, dryRun));
       if (!dryRun) delete index[sessionId];
     }
 
@@ -995,10 +1012,30 @@ export class PersistenceManager {
       for (const { filename, date } of this.scanCCOrphans(index)) {
         // Age filter on orphan date
         if (cutoffDate && new Date(date) >= cutoffDate) continue;
-        archived.push(
-          await this.archiveFiles(`cc:${filename}`, [filename], date.slice(0, 4), dryRun)
-        );
+        const year = date.slice(0, 4);
+        const refusal = this.archiveRefusal([filename], year);
+        if (refusal === undefined) {
+          archived.push(await this.archiveFiles(`cc:${filename}`, [filename], year, dryRun));
+        } else {
+          skipped.push(`cc:${filename}: ${refusal}`);
+        }
       }
+    }
+  }
+
+  /** The path of archive/YYYY. Throws if the year is no plain name, or if either folder is a link. */
+  private archiveDir(year: string): string {
+    return planPath(this.pathOf('archive'), year);
+  }
+
+  /** Why these files cannot go to archive/YYYY without leaving the plans folder, if they cannot. */
+  private archiveRefusal(files: string[], year: string): string | undefined {
+    try {
+      this.archiveDir(year);
+      for (const file of files) this.pathOf(file);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -1013,14 +1050,14 @@ export class PersistenceManager {
     year: string,
     dryRun: boolean
   ): Promise<ArchivedPlan> {
-    const archiveDir = path.join(this.plansDir, 'archive', year);
+    const archiveDir = this.archiveDir(year);
     const names = freeArchiveNames(archiveDir, files);
 
     if (!dryRun) {
       await mkdir(archiveDir, { recursive: true });
       for (const [i, file] of files.entries()) {
         // `!`: names has one element per file.
-        await rename(path.join(this.plansDir, file), path.join(archiveDir, names[i]!));
+        await rename(this.pathOf(file), planPath(archiveDir, names[i]!));
       }
     }
 

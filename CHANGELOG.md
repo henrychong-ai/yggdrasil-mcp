@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file.
 
+## v2.0.2 (2026-12-25) — Plan files stay inside the plans folder
+
+Security release: session names and stored file names are now kept inside the plans folder. Update from any earlier version, and restart every client that runs Yggdrasil.
+
+### Security
+
+- A session ID or file name, whether it comes from a tool call, a session log or the plans index, must be a plain name: no slash, backslash or control character, not only dots and spaces, and at most 255 characters. Every name that earlier versions made is a plain name.
+- A session log is used only if the session ID in it is the one that was asked for.
+- An index entry with a name that is not plain is not used. The session comes back from its log if it has one, and the old index is kept as `yggdrasil-plans-index.damaged-….json`.
+- Links (symbolic links) in the plans folder are not followed, and `list_plans` leaves them out. The plans folder itself may still be a link. What this cannot prevent is in [SECURITY.md](SECURITY.md#plan-files).
+
+### Changed
+
+- If `archive` in the plans folder is a link, `archive_plans` skips the plans and says why. To keep the archive elsewhere, move it there yourself.
+- `promote_plan` takes a file directly in the plans folder, not one in a subfolder.
+
 ## v2.0.1 (2026-12-24) — Clean shutdown, contained pre-releases
 
 ### Fixed

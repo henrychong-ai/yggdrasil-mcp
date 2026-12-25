@@ -114,6 +114,7 @@ yggdrasil-mcp/
 ├── lib.ts                   # SequentialThinkingServer class
 ├── planning.ts              # DeepPlanningServer class (structured planning sessions)
 ├── persistence.ts           # Hybrid JSONL + Markdown persistence layer
+├── plan-paths.ts            # Paths of the plan files: plain names only, no links
 ├── index-lock.ts            # Cross-process lock for the plans index
 ├── coercion.ts              # Safe type coercion helpers (boolean, number, score)
 ├── __tests__/
@@ -121,6 +122,8 @@ yggdrasil-mcp/
 │   ├── planning.test.ts            # Deep planning test suite
 │   ├── persistence.test.ts         # Persistence layer test suite
 │   ├── plan-storage.test.ts        # Index lock, index repair and archiving, with real child processes
+│   ├── plan-containment.test.ts    # Nothing outside the plans folder is read, written or moved
+│   ├── plan-paths.test.ts          # Open flags that refuse a link, and names on Windows
 │   ├── fixtures/index-worker.mjs   # The child process that plan-storage.test.ts starts
 │   ├── coercion.test.ts            # Coercion test suite
 │   ├── mcpb-manifest.test.ts       # MCPB manifest validation suite (runs `mcpb validate`)
@@ -306,6 +309,7 @@ Duplicate names on the same day are rejected. Names are sanitized to kebab-case 
 ## Plan Storage
 
 - **The session logs (`*.jsonl`) are the record; the index is a cache** of them plus the promoted plans, which have no log. Never write code that changes a log other than by appending to it.
+- **Every path in the plans folder comes from `pathOf()` in `persistence.ts` or from `plan-paths.ts`**, never from `path.join`: session IDs and file names in tool calls, logs and the index are untrusted. Open plan files with `READ`, `APPEND` or `REPLACE`, which refuse a link. `SECURITY.md` says what remains possible.
 - **Every index write goes through `changeIndex()`** in `persistence.ts`: lock, read, add missing sessions, change, write. Writing the index any other way loses the entries of other processes.
 - **The lock (`index-lock.ts`) judges a holder by its process, never by age.** The ticket of a dead process on this machine is removed. A live or unknown holder is waited for, for 10 seconds, then the save fails with a message on stderr; the session is added from its log when the index is next used.
 - **Repair runs on use, not at server start.** File names alone show which logs are missing from the index, so a complete index costs one directory listing. A log with no usable session is read once per process and version.
@@ -452,6 +456,7 @@ This repository is public. Tracked files describe procedures in terms of environ
 | planning.ts    | ~97%                              |
 | persistence.ts | ~97%                              |
 | index-lock.ts  | ~98%                              |
+| plan-paths.ts  | 100%                              |
 | index.ts       | Excluded (MCP server bootstrap)   |
 | **Target**     | **90%+ overall** (enforced in CI) |
 

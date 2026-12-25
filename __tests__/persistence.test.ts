@@ -613,7 +613,7 @@ describe('PersistenceManager', () => {
     });
 
     it('should reject path traversal attempts', async () => {
-      await expect(pm.promotePlan('../outside.md', 'test')).rejects.toThrow('Path traversal');
+      await expect(pm.promotePlan('../outside.md', 'test')).rejects.toThrow('not a plain name');
     });
   });
 

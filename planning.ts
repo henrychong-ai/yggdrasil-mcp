@@ -15,6 +15,7 @@ import {
   PersistenceManager,
   toKebabCase,
 } from './persistence.js';
+import { isPlainName, NOT_A_PLAIN_NAME } from './plan-paths.js';
 
 // ─── Interfaces ──────────────────────────────────────────────────────────────
 
@@ -705,7 +706,7 @@ export class DeepPlanningServer {
 
   /**
    * Attempt to resume a specific session from disk persistence.
-   * Returns an error response if the session is not found, or null on success/skip.
+   * Returns an error response if the session ID is not a plain name or is not found, or null on success/skip.
    */
   private async tryResumeSession(
     input: DeepPlanningInput
@@ -713,7 +714,8 @@ export class DeepPlanningServer {
     if (!input.sessionId || input.phase === 'init') return null;
     if (this.session?.sessionId === input.sessionId) return null;
 
-    const loaded = await this.persistence.loadSession(input.sessionId);
+    const isValid = isPlainName(input.sessionId);
+    const loaded = isValid ? await this.persistence.loadSession(input.sessionId) : null;
     if (!loaded) {
       return {
         content: [
@@ -721,13 +723,15 @@ export class DeepPlanningServer {
             type: 'text' as const,
             text: JSON.stringify(
               {
-                sessionId: input.sessionId,
+                sessionId: isValid ? input.sessionId : '',
                 phase: '',
                 status: 'error',
                 approachCount: 0,
                 evaluationCount: 0,
                 validNextPhases: [],
-                message: `Session "${input.sessionId}" not found. Use "list_plans" to see available sessions.`,
+                message: isValid
+                  ? `Session "${input.sessionId}" not found. Use "list_plans" to see available sessions.`
+                  : NOT_A_PLAIN_NAME,
               },
               null,
               2

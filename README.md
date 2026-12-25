@@ -343,6 +343,7 @@ Plans are saved in `~/.claude/plans/`, in your Claude Code `plansDirectory` if y
 
 - **Several clients can share the directory.** Saves to the index wait for each other, so no entry is lost. Versions before 2.0.0 don't take part in this: restart every client after you update.
 - **The index repairs itself.** A session that is on disk but missing from the index is added back the next time you use a plan tool or save a plan. Session files are only read, never changed.
+- **Plan files stay in the directory.** Session IDs and file names must be plain names, and symbolic links in the directory are not followed. The directory itself may be a link. See [SECURITY.md](SECURITY.md#plan-files).
 - **A damaged index is kept** as `yggdrasil-plans-index.damaged-….json` before it is replaced. Promoted plans that can still be read from it are carried over. Any others keep their Markdown file, and you can promote them again.
 
 ### list_plans

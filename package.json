@@ -1,6 +1,6 @@
 {
   "name": "yggdrasil-mcp",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "MCP server for structured planning: deep_planning sessions and saved-plan management. Includes sequential_thinking for models that support it, with a string coercion fix.",
   "license": "MIT",
   "author": "Henry Chong <henrychong-ai@gmail.com>",
