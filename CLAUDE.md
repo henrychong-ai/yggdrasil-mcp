@@ -123,7 +123,7 @@ yggdrasil-mcp/
 │   ├── persistence.test.ts         # Persistence layer test suite
 │   ├── plan-storage.test.ts        # Index lock, index repair and archiving, with real child processes
 │   ├── plan-containment.test.ts    # Nothing outside the plans folder is read, written or moved
-│   ├── plan-paths.test.ts          # Open flags that refuse a link, and names on Windows
+│   ├── plan-paths.test.ts          # A link that appears between the check and the open
 │   ├── fixtures/index-worker.mjs   # The child process that plan-storage.test.ts starts
 │   ├── coercion.test.ts            # Coercion test suite
 │   ├── mcpb-manifest.test.ts       # MCPB manifest validation suite (runs `mcpb validate`)
@@ -309,12 +309,25 @@ Duplicate names on the same day are rejected. Names are sanitized to kebab-case 
 ## Plan Storage
 
 - **The session logs (`*.jsonl`) are the record; the index is a cache** of them plus the promoted plans, which have no log. Never write code that changes a log other than by appending to it.
-- **Every path in the plans folder comes from `pathOf()` in `persistence.ts` or from `plan-paths.ts`**, never from `path.join`: session IDs and file names in tool calls, logs and the index are untrusted. Open plan files with `READ`, `APPEND` or `REPLACE`, which refuse a link. `SECURITY.md` says what remains possible.
+- **Every path in the plans folder comes from `pathOf()` in `persistence.ts` or from `plan-paths.ts`**, never from `path.join`: session IDs and file names in tool calls, logs and the index are untrusted. The one exception is `index-lock.ts`, which makes up the names of its own files. Open plan files with `READ`, `APPEND` or `REPLACE`, which refuse a link. `SECURITY.md` says what remains possible.
 - **Every index write goes through `changeIndex()`** in `persistence.ts`: lock, read, add missing sessions, change, write. Writing the index any other way loses the entries of other processes.
 - **The lock (`index-lock.ts`) judges a holder by its process, never by age.** The ticket of a dead process on this machine is removed. A live or unknown holder is waited for, for 10 seconds, then the save fails with a message on stderr; the session is added from its log when the index is next used.
 - **Repair runs on use, not at server start.** File names alone show which logs are missing from the index, so a complete index costs one directory listing. A log with no usable session is read once per process and version.
 - **Not repaired:** a finalize update that was lost for a session finalized with `format: "json"`. It has no Markdown file to reveal it, and its entry stays in progress.
 - **Tests use temporary directories only** (`__tests__/test-isolation.test.ts`).
+
+### Known limits
+
+- Only regular files are expected in the plans folder: a call can wait for ever on a named pipe.
+- Repairing a large and badly broken index is slow.
+- Some error texts contain the absolute path of the plans folder.
+- A folder that has the name of an old lock file blocks saves to the index until it is removed.
+- An index entry whose `name` is not text makes the keyword search fail.
+- Finalizing a named session replaces a plan that was promoted to the same name and day after the session began.
+- A session whose last log line was cut off is listed but cannot be resumed.
+- A server that has a session open does not see what another server adds to it.
+- An empty `sessionId` continues the active session instead of being refused.
+- Other than for a link in its place, a failed write of a log or Markdown file is reported on stderr only.
 
 ## Shutdown
 

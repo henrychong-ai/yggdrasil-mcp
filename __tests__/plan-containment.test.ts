@@ -191,6 +191,15 @@ describe('a file name in the index', () => {
     }
   });
 
+  it.each([
+    ['log', '../victim.jsonl', '20260206-dp-abcdefgh.md'],
+    ['Markdown', 'dp-abcdefgh.jsonl', '../victim.md'],
+  ])('is not used when only the %s name is bad', async (_, jsonl, markdown) => {
+    await writeIndex({ 'dp-abcdefgh': entry(jsonl, markdown) });
+    expect((await pm.listPlans()).plans).toEqual([]);
+    expect((await pm.getPlan('dp-abcdefgh')).content).toContain('No plan found');
+  });
+
   it('is not moved when it is outside, and the entry is kept in the copy of the index', async () => {
     await writeOutside('victim.jsonl', SECRET);
     await writeOutside('victim.md', SECRET);
@@ -238,6 +247,24 @@ describe('a file name in the index', () => {
   });
 });
 
+describe('an index that repair must not spoil', () => {
+  it.each(['', '.', '..', ' '])('has no entry for a log named %j', async (sessionId) => {
+    await write(`${sessionId}.jsonl`, eventLine(sessionId));
+    await write('dp-abcdefgh.jsonl', eventLine('dp-abcdefgh'));
+    for (let i = 0; i < 2; i++) {
+      expect((await pm.listPlans()).plans.map(({ id }) => id)).toEqual(['dp-abcdefgh']);
+    }
+    expect(readdirSync(dir).filter((name) => name.includes('damaged'))).toEqual([]);
+  });
+
+  it.each(['constructor', 'toString', '__proto__'])('has no plan called %s', async (name) => {
+    for (const format of ['jsonl', 'markdown'] as const) {
+      const content = `No plan found with sessionId "${name}".`;
+      expect(await pm.getPlan(name, format)).toMatchObject({ found: false, content });
+    }
+  });
+});
+
 describe('the file name in promote_plan', () => {
   it.each([['nothing', ''], ...BAD_NAMES])('is refused when it is %s', async (_, name) => {
     await writeOutside('victim.md', SECRET);
@@ -273,11 +300,18 @@ describe.skipIf(process.platform === 'win32')('a link in the plans folder', () =
     const target = await writeOutside('victim.md', SECRET);
     await symlink(target, inside('20260206-dp-abcdefgh.md'));
     await write('dp-abcdefgh.jsonl', eventLine('dp-abcdefgh'));
-    expect((await finalize('dp-abcdefgh')).status).toBe('complete');
+    const answer = await finalize('dp-abcdefgh');
+    expect(answer.status).toBe('complete');
+    expect(answer.text).toMatch(/No Markdown file was written: .*is a link/);
     expect(readlinkSync(inside('20260206-dp-abcdefgh.md'))).toBe(target);
-    expect((await pm.getPlan('dp-abcdefgh')).content).not.toContain('private');
-    // The log has the plan.
-    expect((await pm.getPlan('dp-abcdefgh', 'jsonl')).content).toContain('"phase":"done"');
+    expect(readIndex()['dp-abcdefgh']).toMatchObject({
+      phase: 'done',
+      filePaths: { jsonl: 'dp-abcdefgh.jsonl', markdown: null },
+    });
+    // get_plan gives the log instead, which has the plan.
+    const plan = await pm.getPlan('dp-abcdefgh');
+    expect(plan).toMatchObject({ found: true, format: 'jsonl' });
+    expect(plan.content).toContain('"phase":"done"');
   });
 
   it('creates no file outside when it points at nothing', async () => {
@@ -295,7 +329,10 @@ describe.skipIf(process.platform === 'win32')('a link in the plans folder', () =
     await symlink(target, inside('20260301-kept.md'));
     await writeIndex({ 'promoted-20260301-kept': entry('', '20260301-kept.md', 'promoted') });
 
-    expect(JSON.stringify(await pm.listPlans({ source: 'all' }))).not.toContain('Private');
+    // An indexed plan stays listed, by what the index says. A link that is not in the index does not.
+    const { plans } = await pm.listPlans({ source: 'all' });
+    expect(plans.map(({ id }) => id)).toEqual(['promoted-20260301-kept']);
+    expect(JSON.stringify(plans)).not.toContain('Private');
     const answer = await pm.getPlan('promoted-20260301-kept');
     expect(answer).toMatchObject({ found: false, content: expect.stringContaining('is a link') });
     await expect(pm.promotePlan('linked.md', 'new')).rejects.toThrow('is a link');
@@ -348,11 +385,22 @@ describe.skipIf(process.platform === 'win32')('a link in the plans folder', () =
     expect(readlinkSync(inside(INDEX))).toBe(target);
   });
 
-  it('is not followed when it stands for the next index', async () => {
+  it('is not followed when it stands for the next index, and then no file is moved', async () => {
+    await write('dp-abcdefgh.jsonl', eventLine('dp-abcdefgh'));
+    await write('plan.md', '# Plan');
+    await pm.listPlans();
     const target = await writeOutside('victim.json', 'original');
     await symlink(target, inside(`${INDEX}.next`));
-    await pm.updateIndex('dp-abcdefgh', entry('dp-abcdefgh.jsonl', null));
-    expect(existsSync(inside(INDEX))).toBe(false);
+    const index = read(INDEX);
+    const files = readdirSync(dir);
+
+    await pm.updateIndex('dp-20260206-new', entry('dp-20260206-new.jsonl', null));
+    await expect(pm.promotePlan('plan.md', 'new')).rejects.toThrow('is a link');
+    for (const source of ['yggdrasil', 'cc'] as const) {
+      await expect(pm.archivePlans({ source, dryRun: false })).rejects.toThrow('is a link');
+    }
+    expect(read(INDEX)).toBe(index);
+    expect(readdirSync(dir)).toEqual(files);
   });
 
   it('may be the plans folder itself', async () => {
@@ -365,6 +413,40 @@ describe.skipIf(process.platform === 'win32')('a link in the plans folder', () =
     const { archived } = await linked.archivePlans({ source: 'yggdrasil', dryRun: false });
     expect(archived).toHaveLength(1);
     expect(existsSync(inside('archive/2026/dp-abcdefgh.jsonl'))).toBe(true);
+  });
+});
+
+describe('an index that cannot be replaced', () => {
+  it('stops promote_plan and archive_plans before they move a file', async () => {
+    await write('dp-abcdefgh.jsonl', eventLine('dp-abcdefgh'));
+    await write('plan.md', '# Plan');
+    await pm.listPlans();
+    await mkdir(inside(`${INDEX}.next`));
+    const index = read(INDEX);
+    const files = readdirSync(dir);
+
+    await expect(pm.promotePlan('plan.md', 'new')).rejects.toThrow('EISDIR');
+    const source = 'yggdrasil';
+    await expect(pm.archivePlans({ source, dryRun: false })).rejects.toThrow('EISDIR');
+    expect(read(INDEX)).toBe(index);
+    expect(readdirSync(dir)).toEqual(files);
+  });
+});
+
+describe('a name with a colon', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it.each([
+    ['win32', false],
+    ['linux', true],
+  ])('on %s is plain: %s', async (platform, expected) => {
+    vi.stubGlobal('process', { ...process, platform });
+    vi.resetModules();
+    const { isPlainName } = await import('../plan-paths.js');
+    expect(isPlainName('C:plan.md')).toBe(expected);
   });
 });
 
@@ -392,7 +474,9 @@ describe('the names that earlier versions made', () => {
     '..notes.md',
     'a..b.md',
     'Überblick – 計画 📋.md',
-    "it's 50% & more: #1, [x] {y} = $z.md",
+    "it's 50% & more #1, [x] {y} = $z.md",
+    // Windows allows no colon in a name.
+    ...(process.platform === 'win32' ? [] : ['Plan: part 1.md']),
     `${'計'.repeat(80)}.md`,
   ])('the plan file %j can be listed, promoted and archived', async (filename) => {
     await write(filename, '# Title');

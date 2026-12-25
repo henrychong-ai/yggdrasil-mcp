@@ -13,7 +13,7 @@ Within 2.0.x, use 2.0.2 or later.
 
 The server reads, writes and moves plan files only inside the plans folder, whatever a tool call or a file in that folder says. It accepts plain names only and does not follow symbolic links in the folder. The folder itself may be a link. This has limits:
 
-- **Another process of the same user** can replace a file or a folder with a link between the check and the use. Opening a file refuses a link in that moment too, except on Windows; moving a file and creating the archive folder have only the check before.
+- **Another process of the same user** can replace a file or a folder with a link between the check and the use. Opening a file refuses a link in that moment too, except on Windows. Moving a file, creating the archive folder, and looking up whether a file exists, its date and its size have only the check before.
 - **A hard link** cannot be told from the file itself, so a hard link in the plans folder is read and written like any other file.
 
 ## Reporting a Vulnerability

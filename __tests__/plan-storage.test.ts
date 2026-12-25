@@ -364,16 +364,50 @@ describe('archiving', () => {
     expect(await readFile(file('archive/2026/20260101-plan-2.md'), 'utf8')).toBe('second');
   });
 
-  it('records what it moved when a later move fails', async () => {
+  it('goes on with the next plan when one cannot be moved', async () => {
     await writeLog('dp-first');
+    await writeLog('dp-third');
     await writeLog('dp-second', eventLine('dp-second', { createdAt: '2025-02-06T10:00:00.000Z' }));
     await mkdir(file('archive'));
     await writeFile(file('archive/2025'), 'a file where the folder should be');
-    await expect(
-      pm.archivePlans({ sessionIds: ['dp-first', 'dp-second'], dryRun: false })
-    ).rejects.toThrow(/EEXIST|ENOTDIR/);
+    const sessionIds = ['dp-first', 'dp-second', 'constructor', 'dp-third'];
+    const { archived, skipped } = await pm.archivePlans({ sessionIds, dryRun: false });
+    expect(archived.map(({ sessionId }) => sessionId)).toEqual(['dp-first', 'dp-third']);
+    expect(skipped).toEqual([
+      'constructor: not found in index',
+      expect.stringMatching(/^dp-second: (?:EEXIST|ENOTDIR)/),
+    ]);
     expect(Object.keys(indexOnDisk())).toEqual(['dp-second']);
     expect(existsSync(file('dp-second.jsonl'))).toBe(true);
+  });
+
+  it('says which file of a plan was moved before another could not be', async () => {
+    await writeLog('dp-half');
+    // The archive folder cannot be moved into itself.
+    await writeIndex({
+      'dp-half': entryFor('dp-half', {
+        filePaths: { jsonl: 'dp-half.jsonl', markdown: 'archive' },
+      }),
+    });
+    await mkdir(file('archive'));
+    const { archived, skipped } = await pm.archivePlans({ source: 'yggdrasil', dryRun: false });
+    expect(archived).toEqual([]);
+    expect(skipped).toEqual([
+      expect.stringMatching(/^dp-half: .*Already in archive\/2026: dp-half\.jsonl$/),
+    ]);
+    expect(Object.keys(indexOnDisk())).toEqual(['dp-half']);
+  });
+
+  it.each([true, false])('skips a name too long to get a number (dry run: %s)', async (dryRun) => {
+    const long = `20260101-${'x'.repeat(243)}.md`; // 255 characters
+    await mkdir(file('archive/2026'), { recursive: true });
+    await writeFile(file(`archive/2026/${long}`), 'first');
+    await writeFile(file(long), 'second');
+    await writeFile(file('20260101-plan.md'), 'plan');
+    const { archived, skipped } = await pm.archivePlans({ source: 'cc', dryRun });
+    expect(archived.map(({ files }) => files)).toEqual([['20260101-plan.md']]);
+    expect(skipped).toEqual([expect.stringContaining('too long to get a number')]);
+    expect(await readFile(file(long), 'utf8')).toBe('second');
   });
 });
 

@@ -13,6 +13,8 @@ const NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) ?? 0;
 
 export const READ = constants.O_RDONLY | NO_FOLLOW;
 export const APPEND = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | NO_FOLLOW;
+/** Opens only a file that exists. */
+export const WRITE = constants.O_WRONLY | NO_FOLLOW;
 export const REPLACE = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NO_FOLLOW;
 
 /** On Windows a colon starts a drive path or names a hidden part of a file. */

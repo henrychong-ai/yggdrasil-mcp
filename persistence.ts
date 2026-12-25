@@ -16,11 +16,11 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import {
   appendFile,
-  copyFile,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -40,6 +40,7 @@ import {
   READ,
   REPLACE,
   readTextSync,
+  WRITE,
 } from './plan-paths.js';
 import type { PlanningSession } from './planning.js';
 
@@ -234,6 +235,9 @@ function freeArchiveNames(archiveDir: string, files: string[]): string[] {
   let names = files;
   for (let n = 2; names.some((name) => isTaken(archiveDir, name)); n++) {
     names = files.map((file) => numberedName(file, n));
+    if (!names.every(isPlainName)) {
+      throw new Error('The name is taken in the archive, and too long to get a number.');
+    }
   }
   return names;
 }
@@ -285,6 +289,9 @@ export function resolvePlansDirectory(projectRoot?: string): string {
 
 const INDEX_FILENAME = 'yggdrasil-plans-index.json';
 
+/** The next index while it is written. Versions before 2.0.0 write `.tmp` without a lock. */
+const NEXT_INDEX_FILENAME = `${INDEX_FILENAME}.next`;
+
 /** How long to wait for another process that holds the index lock. A save takes milliseconds. */
 const LOCK_TIMEOUT_MS = 10_000;
 
@@ -326,6 +333,16 @@ export class PersistenceManager {
   /** The path of a file in the plans folder. Throws if the name is not plain or is that of a link. */
   private pathOf(name: string): string {
     return planPath(this.plansDir, name);
+  }
+
+  /** Why nothing can be written under this name in the plans folder, if it is refused. */
+  public refusal(name: string): string | undefined {
+    try {
+      this.pathOf(name);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
   }
 
   /**
@@ -422,12 +439,17 @@ export class PersistenceManager {
     return readFile(this.pathOf(name), { encoding: 'utf8', flag: READ });
   }
 
-  /** Read the index file as it is. Throws if it exists but cannot be read. */
-  private async readIndexFile(): Promise<{ index: PlansIndex; damaged: boolean }> {
+  /**
+   * Read the index file as it is, with its content if something in it could not be used.
+   * Throws if it exists but cannot be read.
+   */
+  private async readIndexFile(): Promise<{ index: PlansIndex; damaged?: Buffer }> {
     try {
-      return parseIndex(await this.readText(INDEX_FILENAME));
+      const content = await readFile(this.pathOf(INDEX_FILENAME), { flag: READ });
+      const { index, damaged } = parseIndex(content.toString('utf8'));
+      return damaged ? { index, damaged: content } : { index };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { index: {}, damaged: false };
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { index: {} };
       throw error;
     }
   }
@@ -471,6 +493,7 @@ export class PersistenceManager {
     for (const file of files) {
       if (!file.endsWith('.jsonl')) continue;
       const sessionId = file.slice(0, -'.jsonl'.length);
+      if (!isPlainName(sessionId)) continue;
       const entry = Object.hasOwn(index, sessionId) ? index[sessionId] : undefined;
       if (entry && (entry.phase === 'done' || !files.has(markdownFilename(sessionId, entry)))) {
         continue;
@@ -524,8 +547,9 @@ export class PersistenceManager {
       return withIndexLock(this.plansDir, this.lockTimeoutMs, async () => {
         const { index, damaged } = await this.readIndexFile();
         Object.assign(index, await this.findMissingEntries(index));
+        await this.checkIndexCanBeReplaced();
         const result = await change(index);
-        if (damaged) await this.keepDamagedIndex();
+        if (damaged) await this.keepDamagedIndex(damaged);
         await this.writeIndex(index);
         return result;
       });
@@ -535,19 +559,29 @@ export class PersistenceManager {
     return result;
   }
 
-  /** Copy a damaged index aside before it is replaced. */
-  private async keepDamagedIndex(): Promise<void> {
+  /** Throw if writeIndex() would be refused, before a change moves files that it could not record. */
+  private async checkIndexCanBeReplaced(): Promise<void> {
+    this.pathOf(INDEX_FILENAME);
+    try {
+      const next = await open(this.pathOf(NEXT_INDEX_FILENAME), WRITE);
+      await next.close();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+
+  /** Keep the content of a damaged index in a new file before the index is replaced. */
+  private async keepDamagedIndex(content: Buffer): Promise<void> {
     const copy = `yggdrasil-plans-index.damaged-${String(Date.now())}-${generateId(4)}.json`;
-    await copyFile(this.pathOf(INDEX_FILENAME), this.pathOf(copy), constants.COPYFILE_EXCL);
+    await writeFile(this.pathOf(copy), content, { flag: 'wx' }); // Never opens what is there.
     console.error(`[yggdrasil] The plans index was damaged. Repaired it and kept a copy: ${copy}`);
   }
 
   /**
    * Replace the index file in one step, flushed to disk first. Call only while holding the lock.
-   * The temporary name differs from the `.tmp` that versions before 2.0.0 write without a lock.
    */
   private async writeIndex(index: PlansIndex): Promise<void> {
-    const nextPath = this.pathOf(`${INDEX_FILENAME}.next`);
+    const nextPath = this.pathOf(NEXT_INDEX_FILENAME);
     await writeFile(nextPath, JSON.stringify(index, null, 2) + '\n', {
       flag: REPLACE,
       flush: true,
@@ -784,7 +818,7 @@ export class PersistenceManager {
   ): Promise<{ found: boolean; content: string; format: string }> {
     if (!isPlainName(sessionId)) return { found: false, content: NOT_A_PLAIN_NAME, format };
     const index = await this.readIndex();
-    const entry = index[sessionId];
+    const entry = Object.hasOwn(index, sessionId) ? index[sessionId] : undefined;
 
     if (!entry) {
       return { found: false, content: `No plan found with sessionId "${sessionId}".`, format };
@@ -921,16 +955,9 @@ export class PersistenceManager {
     if (dryRun) {
       await this.archiveMatching(await this.readIndex(), options, true, archived, skipped);
     } else {
-      // A failed move must not stop the index from recording the moves that came before it.
-      const failure = await this.changeIndex(async (index) => {
-        try {
-          await this.archiveMatching(index, options, false, archived, skipped);
-          return undefined;
-        } catch (error) {
-          return { error };
-        }
-      });
-      if (failure) throw failure.error;
+      await this.changeIndex((index) =>
+        this.archiveMatching(index, options, false, archived, skipped)
+      );
     }
 
     const totalFiles = archived.reduce((sum, { files }) => sum + files.length, 0);
@@ -963,7 +990,7 @@ export class PersistenceManager {
           skipped.push(`sessionIds[${String(i)}]: ${NOT_A_PLAIN_NAME}`);
           continue;
         }
-        const entry = index[sid];
+        const entry = Object.hasOwn(index, sid) ? index[sid] : undefined;
         if (entry) {
           candidates.push({ sessionId: sid, entry });
         } else {
@@ -987,24 +1014,24 @@ export class PersistenceManager {
       }
     }
 
+    /** Archive one plan. If that is not possible, say why in `skipped` and go on with the next. */
+    const archive = async (id: string, names: string[], createdAt: string): Promise<boolean> => {
+      try {
+        const files = names.filter((file) => existsSync(this.pathOf(file)));
+        if (files.length === 0) throw new Error('no files found on disk');
+        archived.push(await this.archiveFiles(id, files, createdAt.slice(0, 4), dryRun));
+        return true;
+      } catch (error) {
+        skipped.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
+      }
+    };
+
     for (const { sessionId, entry } of candidates) {
       const { jsonl, markdown } = entry.filePaths;
-      const year = entry.createdAt.slice(0, 4);
       const names = [jsonl, markdown].filter((file): file is string => !!file);
-      const refusal = this.archiveRefusal(names, year);
-      if (refusal !== undefined) {
-        skipped.push(`${sessionId}: ${refusal}`);
-        continue;
-      }
-
-      const files = names.filter((file) => existsSync(this.pathOf(file)));
-      if (files.length === 0) {
-        skipped.push(`${sessionId}: no files found on disk`);
-        continue;
-      }
-
-      archived.push(await this.archiveFiles(sessionId, files, year, dryRun));
-      if (!dryRun) delete index[sessionId];
+      const done = await archive(sessionId, names, entry.createdAt);
+      if (done && !dryRun) delete index[sessionId];
     }
 
     // Archive CC orphans when source is 'cc' or 'all' (not tracked in index)
@@ -1012,13 +1039,7 @@ export class PersistenceManager {
       for (const { filename, date } of this.scanCCOrphans(index)) {
         // Age filter on orphan date
         if (cutoffDate && new Date(date) >= cutoffDate) continue;
-        const year = date.slice(0, 4);
-        const refusal = this.archiveRefusal([filename], year);
-        if (refusal === undefined) {
-          archived.push(await this.archiveFiles(`cc:${filename}`, [filename], year, dryRun));
-        } else {
-          skipped.push(`cc:${filename}: ${refusal}`);
-        }
+        await archive(`cc:${filename}`, [filename], date);
       }
     }
   }
@@ -1026,17 +1047,6 @@ export class PersistenceManager {
   /** The path of archive/YYYY. Throws if the year is no plain name, or if either folder is a link. */
   private archiveDir(year: string): string {
     return planPath(this.pathOf('archive'), year);
-  }
-
-  /** Why these files cannot go to archive/YYYY without leaving the plans folder, if they cannot. */
-  private archiveRefusal(files: string[], year: string): string | undefined {
-    try {
-      this.archiveDir(year);
-      for (const file of files) this.pathOf(file);
-      return undefined;
-    } catch (error) {
-      return error instanceof Error ? error.message : String(error);
-    }
   }
 
   /**
@@ -1056,8 +1066,17 @@ export class PersistenceManager {
     if (!dryRun) {
       await mkdir(archiveDir, { recursive: true });
       for (const [i, file] of files.entries()) {
-        // `!`: names has one element per file.
-        await rename(this.pathOf(file), planPath(archiveDir, names[i]!));
+        try {
+          // `!`: names has one element per file.
+          await rename(this.pathOf(file), planPath(archiveDir, names[i]!));
+        } catch (error) {
+          if (i === 0) throw error;
+          const moved = names.slice(0, i).join(', ');
+          throw new Error(
+            `${error instanceof Error ? error.message : String(error)}. Already in archive/${year}: ${moved}`,
+            { cause: error }
+          );
+        }
       }
     }
 

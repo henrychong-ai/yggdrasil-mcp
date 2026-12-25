@@ -614,14 +614,16 @@ export class DeepPlanningServer {
 
     this.log(chalk.magenta(`\n✅ Plan finalized: ${approach.name}`));
 
+    const datePrefix = session.createdAt.slice(0, 10).replaceAll('-', '');
+    const mdFilename = deriveMarkdownFilename(session.sessionId, datePrefix);
+    const refusal = format === 'json' ? undefined : this.persistence.refusal(mdFilename);
+    const hasMarkdown = format !== 'json' && refusal === undefined;
+
     // Persist: append JSONL event + write Markdown + update index (fire-and-forget)
     this.persistence.track(this.persistence.appendEvent(session));
-    if (format !== 'json') {
+    if (hasMarkdown) {
       this.persistence.track(this.persistence.writeMarkdownPlan(session, plan));
     }
-    const datePrefix = session.createdAt.slice(0, 10).replaceAll('-', '');
-    const mdFilename =
-      format === 'json' ? null : deriveMarkdownFilename(session.sessionId, datePrefix);
 
     this.persistence.track(
       this.persistence.updateIndex(session.sessionId, {
@@ -633,12 +635,17 @@ export class DeepPlanningServer {
         phase: 'done',
         filePaths: {
           jsonl: `${session.sessionId}.jsonl`,
-          markdown: mdFilename,
+          markdown: hasMarkdown ? mdFilename : null,
         },
       })
     );
 
-    return this.makeOutput('complete', `Plan finalized with approach "${approach.name}".`, plan);
+    const note = refusal === undefined ? '' : ` No Markdown file was written: ${refusal}`;
+    return this.makeOutput(
+      'complete',
+      `Plan finalized with approach "${approach.name}".${note}`,
+      plan
+    );
   }
 
   // ─── Plan Generation ─────────────────────────────────────────────────────
