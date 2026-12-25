@@ -1,5 +1,6 @@
 # Yggdrasil MCP - CI and npm Publishing
-# Runs tests on all pushes, publishes to npm only on version tags (v*)
+# Runs the checks once per pushed commit, and on every pull request; publishes to npm
+# only on version tags (v*)
 
 name: Yggdrasil MCP CI
 
@@ -19,13 +20,39 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Gitleaks & Lint-Format-Typecheck-Test-Build
+  # A release pushes the same commit to a branch, to main and as a tag. This job asks
+  # GitHub's record of earlier runs whether the full checks already passed on exactly
+  # this commit. Any doubt means no. The rules are in scripts/ci-checks.mjs.
+  reuse:
+    name: Look for an earlier pass
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.decide.outputs.reuse }}
     steps:
       - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Decide
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-checks.mjs reuse
+
+  # In every run, never reused: the action scans the commits of the push that started
+  # the run, so a pass on a branch does not cover what a push to main brings in.
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code (full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -34,6 +61,19 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    # scripts/ci-checks.mjs looks for this name in earlier runs.
+    name: Lint-Format-Typecheck-Test-Build
+    needs: reuse
+    # Everything but a proven pass runs the checks, also when the job above failed.
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.reuse.outputs.reuse != 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -67,10 +107,38 @@ jobs:
       - name: Build
         run: pnpm run build
 
+  # The one result that counts. It passes when every check passed, or when the checks
+  # were skipped because the reuse job proved an earlier pass. Later runs look for it,
+  # and everything that publishes depends on it. A new check job belongs in `needs`.
+  checks-passed:
+    # scripts/ci-checks.mjs looks for this name in earlier runs.
+    name: Checks passed
+    needs: [reuse, secret-scan, build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Judge the results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci-checks.mjs gate
+
   publish:
     name: Publish to npm
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: checks-passed
+    # Only a pushed version tag whose commit passed the checks.
+    # `!cancelled()` replaces the implicit success(), which a skipped checks job would
+    # turn false. So each condition is written out.
+    if: >-
+      ${{ !cancelled() &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.checks-passed.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -140,8 +208,13 @@ jobs:
 
   release-mcpb:
     name: Build & Release Claude Desktop Extension (.mcpb)
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: checks-passed
+    # Same condition as the publish job, for the same reason.
+    if: >-
+      ${{ !cancelled() &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.checks-passed.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

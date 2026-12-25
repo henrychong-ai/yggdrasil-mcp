@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### Changed
+
+- **CI checks each commit once.** A release pushed the same commit to a branch, to `main` and as a tag, and ran the full checks each time. The later runs now reuse the first pass, when GitHub's record of the runs proves that this exact commit passed them in the last 24 hours. Any doubt means the full checks. Pull requests, manual runs and repeated runs always do them, and the secret scan runs every time. The rules are in `scripts/ci-checks.mjs`.
+- One job, **Checks passed**, now stands before everything that publishes. A manual run that is started on a version tag no longer publishes. The package itself does not change.
+
 ## v2.0.2 (2026-12-25) — Plan files stay inside the plans folder
 
 Security release: session names and stored file names are now kept inside the plans folder. Update from any earlier version, and restart every client that runs Yggdrasil.

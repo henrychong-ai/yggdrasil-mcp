@@ -10,7 +10,8 @@ Operational procedures for `yggdrasil-mcp` releases — happy path, failure mode
 pnpm check && pnpm test   # BOTH — check alone does NOT run the version-parity tests
 rg --hidden -n "$(jq -r .version package.json)" package.json index.ts \
   mcpb/manifest.json cowork-plugin/.claude-plugin/plugin.json | wc -l  # must print 4
-# 3. Tag + push (admin-only per the v* tag protection ruleset)
+# 3. Tag + push (admin-only per the v* tag protection ruleset). Let the run on main
+#    finish first: the tag run then reuses its checks instead of repeating them
 git tag v1.2.x && git push origin v1.2.x
 # If the tag run FAILS: never move/reuse the tag — fix, bump the next patch,
 # tag that, and mark the dead tag in CHANGELOG (precedent: v1.2.9).
@@ -18,7 +19,7 @@ git tag v1.2.x && git push origin v1.2.x
 gh run watch
 ```
 
-CI fans out to two parallel jobs after the `build` job succeeds:
+CI fans out to two parallel jobs after the `checks-passed` job succeeds. It succeeds when the checks passed in this run, or provably in an earlier run of the same commit (`CLAUDE.md` → "CI/CD Pipeline"):
 
 1. **`publish`** — npm publish via OIDC + SLSA provenance
 2. **`release-mcpb`** — builds `.mcpb` + `.zip`, attaches to GitHub Release, uploads to R2 with the install page (a pre-release uploads its versioned files only)
@@ -107,6 +108,8 @@ The four distribution channels are **not transactional** — they can land in in
 # Re-run only the failed publish job (uses workflow from original tag commit)
 gh run rerun <run-id> --failed --repo henrychong-ai/yggdrasil-mcp
 ```
+
+This repeats the publish job alone. To run the checks again as well, use "Re-run all jobs" (`gh run rerun <run-id>`): a repeated run never reuses an earlier pass.
 
 If the npm publish is broken due to OIDC config drift (Trusted Publisher revoked, etc.), reconfigure on npmjs.org → Trusted Publishers, then re-run.
 
