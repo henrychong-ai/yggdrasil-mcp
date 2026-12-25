@@ -781,8 +781,16 @@ export class DeepPlanningServer {
 
       let output: DeepPlanningOutput;
 
+      // A link that took the place of the log: refuse the step before anything changes.
+      const refusal =
+        input.phase !== 'init' && this.session
+          ? this.persistence.refusal(`${this.session.sessionId}.jsonl`)
+          : undefined;
+
       if (input.phase === 'init') {
         output = this.handleInit(input);
+      } else if (refusal !== undefined) {
+        output = this.makeOutput('error', `The session log cannot be written: ${refusal}`);
       } else if (this.session) {
         const session = this.session;
 

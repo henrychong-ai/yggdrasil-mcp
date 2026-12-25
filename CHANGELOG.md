@@ -15,13 +15,14 @@ Security release: session names and stored file names are now kept inside the pl
 
 ### Fixed
 
-- `promote_plan` and `archive_plans` check that the index can be replaced before they move a file.
+- `promote_plan` and `archive_plans` check that the next index can be written before they move a file.
 - `archive_plans` puts a plan that cannot be archived in `skipped`, with the reason, and goes on with the others. Before, one such plan stopped the run.
 
 ### Changed
 
 - If the index file is a link, `list_plans`, `get_plan`, `promote_plan` and `archive_plans` stop with an error, and new sessions are saved in their logs only. Put the file itself in place of the link.
 - If `archive` in the plans folder, or a year folder in it, is a link, `archive_plans` skips the plans and says why. To keep the archive elsewhere, move it there yourself.
+- If a link takes the place of the log of an open session, the next step is refused and changes nothing.
 - If a link stands where the Markdown file of a plan belongs, finalizing says that no Markdown file was written. The plan is in the answer and in the session log, which `get_plan` returns.
 - A Markdown file with a backslash or control character in its name (on Windows also a colon) is no longer listed, promoted or archived. It stays where it is. No version of Yggdrasil makes such a name.
 - `promote_plan` takes a file directly in the plans folder, not one in a subfolder.

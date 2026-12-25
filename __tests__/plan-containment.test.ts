@@ -1,6 +1,6 @@
 import { deepStrictEqual } from 'node:assert';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -294,6 +294,37 @@ describe.skipIf(process.platform === 'win32')('a link in the plans folder', () =
     expect((await finalize('dp-abcdefgh')).isError).toBe(true);
     await pm.appendEvent(JSON.parse(eventLine('dp-abcdefgh')).session as PlanningSession);
     expect((await pm.listPlans()).plans).toEqual([]);
+  });
+
+  it('that takes the place of the log stops the session before a step changes anything', async () => {
+    const target = await writeOutside('victim.jsonl', SECRET);
+    await write('dp-abcdefgh.jsonl', eventLine('dp-abcdefgh'));
+    const server = new DeepPlanningServer();
+    const first = {
+      phase: 'evaluate',
+      branchId: 'a',
+      feasibility: 7,
+      completeness: 7,
+      coherence: 7,
+      risk: 3,
+      recommendation: 'pursue',
+      sessionId: 'dp-abcdefgh',
+    };
+    expect((await step(first, server)).status).toBe('ok');
+    await pm.listPlans(); // Writes the index.
+    await rename(inside('dp-abcdefgh.jsonl'), inside('kept.txt'));
+    await symlink(target, inside('dp-abcdefgh.jsonl'));
+    const before = readIndex();
+
+    const last = { phase: 'finalize', selectedBranch: 'a', format: 'json' };
+    const answer = await step(last, server);
+    expect(answer).toMatchObject({ status: 'error', isError: true });
+    expect(answer.text).toContain('The session log cannot be written');
+    expect(readIndex()).toEqual(before);
+
+    // With the log back in its place, the same step works.
+    await rename(inside('kept.txt'), inside('dp-abcdefgh.jsonl'));
+    expect((await step(last, server)).status).toBe('complete');
   });
 
   it('is not followed to write a Markdown plan', async () => {

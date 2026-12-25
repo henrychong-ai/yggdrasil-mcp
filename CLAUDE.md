@@ -309,7 +309,7 @@ Duplicate names on the same day are rejected. Names are sanitized to kebab-case 
 ## Plan Storage
 
 - **The session logs (`*.jsonl`) are the record; the index is a cache** of them plus the promoted plans, which have no log. Never write code that changes a log other than by appending to it.
-- **Every path in the plans folder comes from `pathOf()` in `persistence.ts` or from `plan-paths.ts`**, never from `path.join`: session IDs and file names in tool calls, logs and the index are untrusted. The one exception is `index-lock.ts`, which makes up the names of its own files. Open plan files with `READ`, `APPEND` or `REPLACE`, which refuse a link. `SECURITY.md` says what remains possible.
+- **Every path in the plans folder comes from `pathOf()` in `persistence.ts` or from `plan-paths.ts`**, never from `path.join`: session IDs and file names in tool calls, logs and the index are untrusted. The one exception is `index-lock.ts`, which makes up the names of its own files. Open plan files with `READ`, `WRITE`, `APPEND` or `REPLACE`, which refuse a link, or create a new one with `wx`. `SECURITY.md` says what remains possible.
 - **Every index write goes through `changeIndex()`** in `persistence.ts`: lock, read, add missing sessions, change, write. Writing the index any other way loses the entries of other processes.
 - **The lock (`index-lock.ts`) judges a holder by its process, never by age.** The ticket of a dead process on this machine is removed. A live or unknown holder is waited for, for 10 seconds, then the save fails with a message on stderr; the session is added from its log when the index is next used.
 - **Repair runs on use, not at server start.** File names alone show which logs are missing from the index, so a complete index costs one directory listing. A log with no usable session is read once per process and version.
@@ -327,7 +327,10 @@ Duplicate names on the same day are rejected. Names are sanitized to kebab-case 
 - A session whose last log line was cut off is listed but cannot be resumed.
 - A server that has a session open does not see what another server adds to it.
 - An empty `sessionId` continues the active session instead of being refused.
-- Other than for a link in its place, a failed write of a log or Markdown file is reported on stderr only.
+- A failed write of a log or Markdown file is reported on stderr only. A link in the place of either is reported in the answer.
+- If a link stands in the place of a session log and the session is not in the index, its Markdown plan counts as a Claude Code plan.
+- If a link stands in the place of a Markdown plan and the index could not be saved when the session was finalized, the session stays listed as in progress.
+- An index entry can name any file in the plans folder, not only a plan.
 
 ## Shutdown
 
