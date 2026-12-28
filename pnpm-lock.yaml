@@ -1357,8 +1357,8 @@ packages:
   nice-try@1.0.5:
     resolution: {integrity: sha512-1nh45deeb5olNY7eX82BkPO7SSxR5SSYJiPTrTdFUVYwAl8CKMA5N9PjTYkHiRjisVcxcQ1HXdLhx2qxxJzLNQ==}
 
-  node-forge@1.4.5:
-    resolution: {integrity: sha512-z5BfO63F15VDXH2JaidFCClCyILPNIKoy1IewBTLXecAmQGNsSGbepQR+jOpam3QXvs94vj1VP6j6i4QtOojmA==}
+  node-forge@1.5.0:
+    resolution: {integrity: sha512-tgu4P1sZf7VLoFb6MYApMTG1R2wEItBN7GFtY180fgwO7ePGH7yIzRK97YsRiRJJZZTwEFOHnz+naCvz8DJgMQ==}
     engines: {node: '>= 6.13.0'}
 
   npm-run-path@2.0.2:
@@ -1786,7 +1786,7 @@ snapshots:
       fflate: 0.8.4
       galactus: 1.0.0
       ignore: 7.0.18
-      node-forge: 1.4.5
+      node-forge: 1.5.0
       pretty-bytes: 5.6.0
       zod: 4.6.7
       zod-to-json-schema: 3.25.2(zod@4.6.7)
@@ -2706,7 +2706,7 @@ snapshots:
 
   nice-try@1.0.5: {}
 
-  node-forge@1.4.5: {}
+  node-forge@1.5.0: {}
 
   npm-run-path@2.0.2:
     dependencies:
