@@ -131,6 +131,7 @@ yggdrasil-mcp/
 │   ├── verify-mcpb.test.ts         # Bundle check suite (small bundles zipped at test time)
 │   ├── r2-prune.test.ts            # scripts/r2-prune.sh against generated listings (offline)
 │   ├── release-channel.test.ts     # Stable or pre-release, and what each uploads to R2 (fake aws)
+│   ├── ci-checks.test.ts           # When CI may reuse a pass, the gate, and the workflow around them
 │   ├── shutdown.test.ts            # Stops the built server with SIGTERM and SIGINT
 │   └── check-public-sanitization.test.ts # Public-content gate suite
 ├── mcpb/                    # Claude Desktop Extension assets
@@ -147,6 +148,7 @@ yggdrasil-mcp/
 │   ├── build-mcpb.sh         # .mcpb bundle build (pinned @anthropic-ai/mcpb, hoisted node_modules)
 │   ├── verify-mcpb.mjs       # Bundle check: extract, start, initialize + tools/list (pnpm verify:mcpb)
 │   ├── build-cowork-plugin.sh # Cowork/Code plugin ZIP build
+│   ├── ci-checks.mjs         # CI: may this run reuse an earlier pass, and did the commit pass
 │   ├── release-channel.sh    # Says whether a version is stable or a pre-release
 │   ├── r2-upload.sh          # R2 upload of a release; only a stable one moves "latest"
 │   ├── r2-prune.sh           # R2 retention prune (dry run by default, --apply deletes)
@@ -417,13 +419,33 @@ curl -s "https://raw.githubusercontent.com/modelcontextprotocol/servers/main/src
 
 | Job                | Trigger           | Node Versions    |
 | ------------------ | ----------------- | ---------------- |
-| **Gitleaks & Lint-Format-Typecheck-Test-Build** | All pushes, PRs, tags | 24.x |
-| **Publish to npm** | Tags matching `v*` | 24.x             |
-| **Build & Release Claude Desktop Extension (.mcpb)** | Tags matching `v*` | 24.x |
+| **Look for an earlier pass** (`reuse`) | All pushes, tags | The runner's |
+| **Secret scan (gitleaks)** (`secret-scan`) | All pushes, PRs, tags, manual | n/a |
+| **Lint-Format-Typecheck-Test-Build** (`build`) | Pushes and tags without a proven earlier pass, PRs, manual | 24.x |
+| **Checks passed** (`checks-passed`) | Always: the gate for everything that publishes | The runner's |
+| **Publish to npm** | Pushed tags matching `v*`, after the gate | 24.x             |
+| **Build & Release Claude Desktop Extension (.mcpb)** | Pushed tags matching `v*`, after the gate | 24.x |
+
+| Event                                              | What runs                                            |
+| -------------------------------------------------- | ---------------------------------------------------- |
+| First push of a commit                             | Full checks                                          |
+| Push to `main` of a commit that passed on a branch | Secret scan; the checks are reused                   |
+| Push of a `v*` tag on that commit                  | Secret scan; the checks are reused; then the release |
+| Pull request, manual run                           | Full checks, never a release                         |
+| "Re-run all jobs"                                  | Full checks; then the release, if it is a tag run    |
+
+**Each commit is checked once.** A release pushes one commit to a branch, to `main` and as a tag. The full checks run on the first push, and the later runs reuse that pass when GitHub's own record proves it. `scripts/ci-checks.mjs` decides, and any doubt means the full checks:
+
+- **The proof** is an earlier run of `ci-cd.yml` in this repository, started by a push of exactly this commit, successful in its first attempt, in which **Lint-Format-Typecheck-Test-Build** and **Checks passed** both succeeded at most 24 hours ago. The limit is there because the runner image and the Node 24 patch version are not pinned.
+- **No reuse** when another run of this commit has not finished, or ended after the proof began without passing cleanly (failed, cancelled, or passed only when repeated); when the list of runs is incomplete or not as expected; or when the API answers with an error.
+- **Pull requests, manual runs and repeated runs never reuse a pass.** After "Re-run failed jobs", the gate refuses a pass that was reused in the first attempt: use "Re-run all jobs". A publishing job that failed can be repeated alone, because its gate has passed.
+- **The secret scan runs every time.** The action scans the commits of the push that started the run, so a pass on a branch does not cover what a push to `main` brings in.
+- **A new check job** goes into `needs` of `checks-passed`. The gate then fails unless it succeeded. The job names above are constants in the script; a test compares them with the workflow.
+- **To gain the time, let each run finish before the next push.** A tag pushed while the run on `main` is still going gets the full checks.
 
 ### npm Publishing
 
-- **Trigger**: Only on version tags (e.g., `v1.2.2`).
+- **Trigger**: Only on pushed version tags (e.g., `v1.2.2`) whose commit passed the checks. A manual run never publishes, not even one started on a tag.
 - **Authentication**: **OIDC trusted publisher** (configured on npmjs.org as of v1.2.1) — no `NPM_TOKEN` secret in the repo. The `publish` job declares `id-token: write` permissions and authenticates via the short-lived OIDC token validated by npmjs.org.
 - **Provenance**: `npm publish --provenance` emits a Sigstore-signed SLSA build attestation; the npmjs.org package page shows the "Verified" badge.
 - **Pre-releases never move "latest"**: not on npm, GitHub or R2. `scripts/release-channel.sh` makes the decision for all three; do not test for a `-` anywhere else.
