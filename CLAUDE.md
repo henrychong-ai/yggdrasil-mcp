@@ -22,7 +22,7 @@ Maintainer-only operational notes, when present, are in the untracked `CLAUDE.lo
 
 | Layer           | Technology                                             |
 | --------------- | ------------------------------------------------------ |
-| Language        | TypeScript 6.0 (`typescript@~6.0`)                     |
+| Language        | TypeScript 7.1 (`typescript@~7.1`)                     |
 | Runtime         | Node.js 24                                             |
 | MCP SDK         | @modelcontextprotocol/sdk                              |
 | Validation      | Zod                                                    |
@@ -187,11 +187,11 @@ yggdrasil-mcp/
 
 ## TypeScript Configuration
 
-`typescript` is pinned to the 6.0 line (`~6.0.x`). npm's `latest` tag is TypeScript 7: never run `pnpm add -D typescript` without the range.
+`typescript` is pinned to the 7.1 line (`~7.1.x`). Add it only with the range: without it, npm's `latest` decides, and that moves to the next minor on its own. At the move from 6.0.3 to 7.1.2 (2026-12-28) the emitted `.js` and `.d.ts` files were identical.
 
 | tsconfig flag | State | What it asks of the code |
 | ------------- | ----- | ------------------------ |
-| `types: ["node"]`, `lib: ["ES2024"]` | set | TypeScript 6 loads no `@types/*` package unless listed; no DOM library |
+| `types: ["node"]`, `lib: ["ES2024"]` | set | Since TypeScript 6 no `@types/*` package loads unless listed; no DOM library |
 | `strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noImplicitOverride`, `noFallthroughCasesInSwitch` | on | — |
 | `exactOptionalPropertyTypes` | on | An optional property that can receive an explicit `undefined` is declared `name?: T \| undefined` |
 | `noPropertyAccessFromIndexSignature` | on | `process.env['NAME']` and `record['key']`: bracket access for index-signature reads |
