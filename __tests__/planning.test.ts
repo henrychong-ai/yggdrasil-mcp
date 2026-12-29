@@ -274,7 +274,6 @@ describe('DeepPlanningServer', () => {
     });
 
     afterEach(async () => {
-      await resumeServer.getPersistence().flush();
       await rm(tempDir, { recursive: true, force: true });
     });
 
@@ -555,7 +554,6 @@ describe('DeepPlanningServer', () => {
 
       const srv1 = new DeepPlanningServer();
       await initSession(srv1, { planName: 'duplicate-test' });
-      await srv1.getPersistence().flush();
 
       // Second server shares same plans dir
       const srv2 = new DeepPlanningServer();
@@ -595,7 +593,6 @@ describe('DeepPlanningServer', () => {
       const output = await initSession(srv, { planName: 'indexed-name' });
 
       const persistence = srv.getPersistence();
-      await persistence.flush();
       const index = await persistence.readIndex();
       const entry = index[output.sessionId];
 

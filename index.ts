@@ -11,13 +11,15 @@ import {
   optionalNonNegativeNumberSchema,
   optionalNumberSchema,
   optionalScoreSchema,
+  parseOptionalArray,
 } from './coercion.js';
 import { SequentialThinkingServer } from './lib.js';
+import { NO_SESSION_IDS } from './persistence.js';
 import { DeepPlanningServer } from './planning.js';
 
 const server = new McpServer({
   name: 'sequential-thinking-server',
-  version: '2.0.2',
+  version: '2.0.3',
 });
 
 const thinkingServer = new SequentialThinkingServer();
@@ -305,7 +307,9 @@ Only works on .md files not already tracked in the index.`,
   async (args) => {
     const persistence = planningServer.getPersistence();
     try {
-      const result = await persistence.promotePlan(args.filename, args.name);
+      const result = await planningServer.runInOrder(() =>
+        persistence.promotePlan(args.filename, args.name)
+      );
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };
@@ -329,7 +333,8 @@ server.registerTool(
     description: `Archive old planning sessions by moving files to archive/YYYY/ subdirectory.
 Default mode is dry run (preview only). Set dryRun to false to execute.
 With dryRun false, a filter is required: olderThan, sessionIds, or a source of "yggdrasil", "cc" or "promoted".
-Source "all" selects every plan, active sessions included, so it needs olderThan as well.
+Source "all" selects every plan, active sessions included, so it needs another filter as well.
+Filters add up: a plan must meet all that are given. What sessionIds names but another filter excludes is listed in skipped.
 Never overwrites an archived file: a taken name gets a number, reported in archivedAs.
 Removes archived entries from the Yggdrasil index.`,
     inputSchema: {
@@ -347,18 +352,16 @@ Removes archived entries from the Yggdrasil index.`,
   async (args) => {
     const persistence = planningServer.getPersistence();
     try {
-      let sessionIds: string[] | undefined;
-      if (args.sessionIds) {
-        const parsed: unknown = JSON.parse(args.sessionIds);
-        if (!Array.isArray(parsed)) throw new Error('sessionIds must be a JSON array of strings');
-        sessionIds = parsed as string[];
-      }
-      const result = await persistence.archivePlans({
+      const options = {
         olderThan: args.olderThan,
-        sessionIds,
+        sessionIds: parseOptionalArray(args.sessionIds, NO_SESSION_IDS) as string[] | undefined,
         source: args.source,
         dryRun: args.dryRun,
-      });
+      };
+      // Not between the log entry and the index entry of a step. A preview need not wait.
+      const result = await (args.dryRun === false
+        ? planningServer.runInOrder(() => persistence.archivePlans(options))
+        : persistence.archivePlans(options));
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       };

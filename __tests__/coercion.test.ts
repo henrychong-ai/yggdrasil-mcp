@@ -9,6 +9,7 @@ import {
   optionalNonNegativeNumberSchema,
   optionalNumberSchema,
   optionalScoreSchema,
+  parseOptionalArray,
 } from '../coercion.js';
 
 describe('coerceBoolean', () => {
@@ -206,5 +207,16 @@ describe('optionalScoreSchema', () => {
 
   it('should reject non-numeric values', () => {
     expect(() => optionalScoreSchema.parse('abc')).toThrow('Cannot coerce "abc" to number');
+  });
+});
+
+describe('parseOptionalArray', () => {
+  it('takes only a missing parameter as not given', () => {
+    expect(parseOptionalArray(undefined, 'bad')).toBeUndefined();
+    expect(parseOptionalArray('["a", 1]', 'bad')).toEqual(['a', 1]);
+    expect(parseOptionalArray('[]', 'bad')).toEqual([]);
+    for (const text of ['', ' ', 'null', '{}', '"a"', 'a']) {
+      expect(() => parseOptionalArray(text, 'bad')).toThrow('bad');
+    }
   });
 });

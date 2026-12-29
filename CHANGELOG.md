@@ -2,12 +2,40 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v2.0.3 (2026-12-29) — No plan is lost without a word
+
+`deep_planning` said that a step or a finished plan was saved even when nothing could be written, for example because the disk was full or the folder was read-only. Now it says so. Restart every client that runs Yggdrasil after you update.
+
+### Fixed
+
+- A step that cannot be saved in the session log gives an error with the reason. Nothing changes, so you can send the same step again. If it was `finalize`, the error still contains the plan.
+- If a write fails and the log cannot be read either, the answer says that it is not known whether the step was saved, and how to go on.
+- If the step is in the session log but the Markdown file or the plans index could not be written, the answer says which one is missing and why. Without the Markdown file, `get_plan` returns the log, which has the plan. If both are missing at the end of a plan, `list_plans` can go on showing it as in progress. The answer says that too.
+- `finalize` and `promote_plan` never replace a file. If the name was taken after the session began, the answer to `finalize` says that no Markdown file was written. `promote_plan` no longer takes a name that goes with a session log in the folder.
+- New logs and Markdown files get their name only when they are whole, so a server that is killed leaves no half-written plan. What it can leave is a file `yggdrasil-new-….tmp`, which is removed after a day, when a plan is next begun, finished, promoted or archived. A disk without hard links (FAT, exFAT) gets a copy instead, which can stay in part if the write fails.
+- When two servers begin a plan with the same name at the same moment, the second gets the error that the name already exists. Before, both wrote to one log.
+- `archive_plans`: `sessionIds` now works together with `olderThan` and `source`. A plan must meet all that is given, and `skipped` says why one that you named was left out. Before, `sessionIds` made the others count for nothing. An empty text or an empty list for `sessionIds` is an error. Before, an empty text counted as not given, so `source: "yggdrasil"` with it archived every session.
+- The repair of the index gives a session a Markdown file only if the file holds exactly the plan of that session. Before, the name was enough, so a session could get the plan of another. A Markdown file that you have edited is therefore not given back to its session if the index entry is lost: it stays in the folder without being listed, and `get_plan` returns the log. If the file cannot be read at that moment, the session is left out of the list until it can.
+- A Markdown file whose name goes with a session log in the folder no longer counts as a Claude Code plan. Before, `archive_plans` and `promote_plan` could take the plan of a session that was just being finished. If the log is damaged, empty or a link and the index entry is lost too, the file is in no list.
+- `archive_plans` with `olderThan`: a Claude Code plan is as old as the last change of its file. Before, the date in its name counted, or the day of the change from midnight. A plan whose date cannot be read is never old enough, and is in `skipped`. Before, it was archived. The highest value is 100,000,000 days. Before, a higher one archived every plan.
+- `list_plans`, `archive_plans` and `promote_plan` take regular files only, not a folder or a pipe with the name of a plan. A plan that is in the index stays in the list even if its file has become one. An ID that is given twice in `sessionIds` counts once.
+- `archive_plans` leaves a plan where it is if a plan outside the selection has the same file, and says so in `skipped`. An index of an earlier version can have one Markdown file in two entries.
+- An archive that is sent while a plan is being finished waits for it. Before, the archived plan could come back into the index.
+- `promote_plan` gives an error and changes nothing if the old file cannot be removed. It keeps the old file, and says so in `note`, if that was replaced in the meantime, or if the new name cannot be taken back. An edit in place during the promotion goes into the promoted file, without a note.
+- If two servers finalize the same session, its index entry keeps the first Markdown file. The second plan is in the log only.
+- A pipe in the place of a log, a plan or the index gives an error. Before, it could block the server for ever.
+- If only the lock file of the index cannot be removed, the save still counts.
+- A session can be continued after a write that stopped half way. Before, a cut-off last line in the log made the session impossible to resume, and could spoil the next entry.
+- If the plans folder is removed while the server runs, the next step creates it again.
 
 ### Changed
 
+- `deep_planning` answers only when its files are written. If another server holds the lock of the plans index, beginning or finalizing a plan can take up to 10 seconds.
+- Steps that a client sends to one server at the same time run one after the other, and so do `promote_plan` and `archive_plans` with `dryRun: false`.
+- A session log that the server may write but not read can no longer be continued.
+- If a link takes the place of the session log, the error now begins with "The step was not saved".
 - **CI checks each commit once.** A release pushed the same commit to a branch, to `main` and as a tag, and ran the full checks each time. The later runs now reuse the first pass, when GitHub's record of the runs proves that this exact commit passed them in the last 24 hours. Any doubt means the full checks. Pull requests, manual runs and repeated runs always do them, and the secret scan runs every time. The rules are in `scripts/ci-checks.mjs`.
-- One job, **Checks passed**, now stands before everything that publishes. A manual run that is started on a version tag no longer publishes. The package itself does not change.
+- One job, **Checks passed**, now stands before everything that publishes. A manual run that is started on a version tag no longer publishes. This change and the one above do not affect the package.
 
 ## v2.0.2 (2026-12-25) — Plan files stay inside the plans folder
 

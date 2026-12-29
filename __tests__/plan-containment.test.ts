@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PersistenceManager, type PlanIndexEntry } from '../persistence.js';
+import { planToMarkdown } from '../plan-markdown.js';
 import { DeepPlanningServer, type PlanningSession } from '../planning.js';
 
 /**
@@ -91,10 +92,9 @@ function entry(jsonl: string, markdown: string | null, phase = 'done'): PlanInde
 const writeIndex = (index: Record<string, unknown>) =>
   write(INDEX, `${JSON.stringify(index, null, 2)}\n`);
 
-/** Make one deep_planning call and wait for its files. */
+/** Make one deep_planning call. */
 async function step(args: Record<string, unknown>, server = new DeepPlanningServer()) {
   const result = await server.processPlanningStep(args as never);
-  await server.getPersistence().flush();
   const { text } = result.content[0]!;
   return { text, isError: result.isError ?? false, ...(JSON.parse(text) as { status: string }) };
 }
@@ -215,13 +215,15 @@ describe('a file name in the index', () => {
 
   it('is replaced by the right one when the session has a log', async () => {
     await writeOutside('victim.md', SECRET);
-    await write('dp-abcdefgh.jsonl', eventLine('dp-abcdefgh', { phase: 'done' }));
-    await write('20260206-dp-abcdefgh.md', '# Real plan');
+    const log = eventLine('dp-abcdefgh', { phase: 'done' });
+    const plan = planToMarkdown((JSON.parse(log) as { session: PlanningSession }).session);
+    await write('dp-abcdefgh.jsonl', log);
+    await write('20260206-dp-abcdefgh.md', plan);
     await writeIndex({
       'dp-abcdefgh': entry('dp-abcdefgh.jsonl', '../victim.md'),
       'dp-20260206-good': entry('dp-20260206-good.jsonl', null),
     });
-    expect((await pm.getPlan('dp-abcdefgh')).content).toBe('# Real plan');
+    expect((await pm.getPlan('dp-abcdefgh')).content).toBe(plan);
     expect(Object.keys(readIndex()).toSorted()).toEqual(['dp-20260206-good', 'dp-abcdefgh']);
     expect(readIndex()['dp-abcdefgh']?.filePaths).toEqual({
       jsonl: 'dp-abcdefgh.jsonl',
@@ -319,7 +321,7 @@ describe.skipIf(process.platform === 'win32')('a link in the plans folder', () =
     const last = { phase: 'finalize', selectedBranch: 'a', format: 'json' };
     const answer = await step(last, server);
     expect(answer).toMatchObject({ status: 'error', isError: true });
-    expect(answer.text).toContain('The session log cannot be written');
+    expect(answer.text).toMatch(/The step was not saved: .*is a link/);
     expect(readIndex()).toEqual(before);
 
     // With the log back in its place, the same step works.

@@ -113,6 +113,7 @@ yggdrasil-mcp/
 ├── index.ts                 # MCP server entry point, tool registration
 ├── lib.ts                   # SequentialThinkingServer class
 ├── planning.ts              # DeepPlanningServer class (structured planning sessions)
+├── plan-markdown.ts         # The Markdown text of a finished plan, by which the repair knows its file
 ├── persistence.ts           # Hybrid JSONL + Markdown persistence layer
 ├── plan-paths.ts            # Paths of the plan files: plain names only, no links
 ├── index-lock.ts            # Cross-process lock for the plans index
@@ -122,9 +123,10 @@ yggdrasil-mcp/
 │   ├── planning.test.ts            # Deep planning test suite
 │   ├── persistence.test.ts         # Persistence layer test suite
 │   ├── plan-storage.test.ts        # Index lock, index repair and archiving, with real child processes
+│   ├── failed-saves.test.ts        # What deep_planning answers when a file cannot be written
 │   ├── plan-containment.test.ts    # Nothing outside the plans folder is read, written or moved
 │   ├── plan-paths.test.ts          # A link that appears between the check and the open
-│   ├── fixtures/index-worker.mjs   # The child process that plan-storage.test.ts starts
+│   ├── fixtures/index-worker.mjs   # The child process that three of the suites start
 │   ├── coercion.test.ts            # Coercion test suite
 │   ├── mcpb-manifest.test.ts       # MCPB manifest validation suite (runs `mcpb validate`)
 │   ├── cowork-plugin-manifest.test.ts # Cowork plugin manifest validation suite
@@ -311,26 +313,34 @@ Duplicate names on the same day are rejected. Names are sanitized to kebab-case 
 ## Plan Storage
 
 - **The session logs (`*.jsonl`) are the record; the index is a cache** of them plus the promoted plans, which have no log. Never write code that changes a log other than by appending to it.
-- **Every path in the plans folder comes from `pathOf()` in `persistence.ts` or from `plan-paths.ts`**, never from `path.join`: session IDs and file names in tool calls, logs and the index are untrusted. The one exception is `index-lock.ts`, which makes up the names of its own files. Open plan files with `READ`, `WRITE`, `APPEND` or `REPLACE`, which refuse a link, or create a new one with `wx`. `SECURITY.md` says what remains possible.
+- **Every path in the plans folder comes from `pathOf()` in `persistence.ts` or from `plan-paths.ts`**, never from `path.join`: session IDs and file names in tool calls, logs and the index are untrusted. The one exception is `index-lock.ts`, which makes up the names of its own files. Open plan files with `openRegular()` or `readTextSync()` and one of `READ`, `WRITE`, `APPEND` or `REPLACE`: that refuses a link and a pipe. `SECURITY.md` says what remains possible.
+- **A step waits for its log entry, and `save()` in `planning.ts` makes the changed copy of the session the current one only after that.** If the entry fails, the answer is an error and nothing has changed. A failed append is checked against the log first: an entry that is whole counts, and if the log cannot be read, the answer says that the result is not known and the session is read again from its log. If only the Markdown file or the index fails, the step counts as saved and the answer names what is missing. Answers take the reason from `whyNotWritten()`, never from an error text of Node, which contains paths.
+- **Steps of one server run one after the other** (`runInOrder()`), because each one builds on the session that the last one saved. `promote_plan` and a real run of `archive_plans` take their turn too: otherwise the late index entry of a step brings back what was archived.
+- **A new log or Markdown file is published whole** (`createFile()`, `publish()`): written under a temporary name, then given its name with `link()`, which fails if the name is taken. `promote_plan` moves its file the same way. Never clean up a file by its public name: it can be the file of another server by then. A disk without hard links gets an exclusive copy, which can stay in part. Temporary files of killed servers (`yggdrasil-new-*.tmp`) are removed by the first index change after a day. A later log entry starts on a new line if the last line was cut off.
 - **Every index write goes through `changeIndex()`** in `persistence.ts`: lock, read, add missing sessions, change, write. Writing the index any other way loses the entries of other processes.
-- **The lock (`index-lock.ts`) judges a holder by its process, never by age.** The ticket of a dead process on this machine is removed. A live or unknown holder is waited for, for 10 seconds, then the save fails with a message on stderr; the session is added from its log when the index is next used.
+- **The lock (`index-lock.ts`) judges a holder by its process, never by age.** The ticket of a dead process on this machine is removed. A live or unknown holder is waited for, for 10 seconds, then the save fails and the answer says so; the session is added from its log when the index is next used.
+- **The repair links a Markdown file only on proof:** its text is what `planToMarkdown()` makes of the logged session, and no other entry has the file. If the file cannot be read, the session gets no entry until it can. That text is the same since 1.0.0. If it has to change, the repair must still know the earlier one.
+- **A Claude Code plan is a regular `.md` file that no index entry has and whose name goes with no session log** (`belongsToSession()`): a session that is just being finished has its Markdown file before its index entry.
 - **Repair runs on use, not at server start.** File names alone show which logs are missing from the index, so a complete index costs one directory listing. A log with no usable session is read once per process and version.
-- **Not repaired:** a finalize update that was lost for a session finalized with `format: "json"`. It has no Markdown file to reveal it, and its entry stays in progress.
+- **Not repaired:** a finalize update that was lost for a session without a Markdown file, because it was finalized with `format: "json"` or the file could not be written. Nothing reveals it, and the entry stays in progress.
 - **Tests use temporary directories only** (`__tests__/test-isolation.test.ts`).
 
 ### Known limits
 
-- Only regular files are expected in the plans folder: a call can wait for ever on a named pipe.
 - Repairing a large and badly broken index is slow.
 - Some error texts contain the absolute path of the plans folder.
 - A folder that has the name of an old lock file blocks saves to the index until it is removed.
 - An index entry whose `name` is not text makes the keyword search fail.
-- Finalizing a named session replaces a plan that was promoted to the same name and day after the session began.
-- A session whose last log line was cut off is listed but cannot be resumed.
+- If two servers finalize the same session, the index and `get_plan` keep the first Markdown file, while the last entry of the log is the second plan.
+- A Markdown file that was edited is not given back to its session once the index entry is lost. It is no Claude Code plan either while the session log is in the folder, so no list shows it.
+- A session log that is damaged, empty or a link hides the Markdown file of the same name from every list if the index entry is lost too.
+- A session without an index entry is left out of every list as long as its Markdown file exists but cannot be read.
+- If files are moved (`promote_plan`, `archive_plans`) and the index cannot be written after that, the entry still names the old place. If another plan then takes that name, the entry shows the other plan.
+- A server that sleeps for over a day while it writes a new file loses its temporary file to another server. The write then fails and is reported.
+- An edit in place while `promote_plan` runs goes into the promoted file, without a note.
+- `promote_plan` checks that the old file is the one it has promoted, and then removes it. A file that is put in its place in that instant is lost.
 - A server that has a session open does not see what another server adds to it.
 - An empty `sessionId` continues the active session instead of being refused.
-- A failed write of a log or Markdown file is reported on stderr only. A link in the place of either is reported in the answer.
-- If a link stands in the place of a session log and the session is not in the index, its Markdown plan counts as a Claude Code plan.
 - If a link stands in the place of a Markdown plan and the index could not be saved when the session was finalized, the session stays listed as in progress.
 - An index entry can name any file in the plans folder, not only a plan.
 
@@ -367,11 +377,11 @@ Promote a Claude Code plan file to the Yggdrasil index. Renames to `YYYYMMDD-{na
 
 ### archive_plans
 
-Move old plans to `archive/YYYY/` subdirectory. Default mode is dry run (preview only). `dryRun: false` needs a filter, and `source: "all"` alone does not count as one. A taken name in the archive gets a number (`archivedAs`); nothing there is overwritten.
+Move old plans to `archive/YYYY/` subdirectory. Default mode is dry run (preview only). `dryRun: false` needs a filter, and `source: "all"` alone does not count as one. A plan must meet every filter that is given; an empty `sessionIds` is an error. The age of a session is that of its first entry, the age of a Claude Code plan that of its file; without a readable date nothing is old enough. A taken name in the archive gets a number (`archivedAs`); nothing there is overwritten.
 
 | Parameter    | Type    | Description                                            |
 | ------------ | ------- | ------------------------------------------------------ |
-| `olderThan`  | number  | Archive plans older than N days                        |
+| `olderThan`  | number  | Archive plans older than N days (at most 100,000,000)  |
 | `sessionIds` | string  | JSON array of specific session IDs                     |
 | `source`     | enum    | `yggdrasil`, `cc`, `promoted`, `all`                   |
 | `dryRun`     | boolean | Preview mode (default: true)                           |
@@ -493,6 +503,7 @@ This repository is public. Tracked files describe procedures in terms of environ
 | lib.ts         | ~97%                              |
 | planning.ts    | ~97%                              |
 | persistence.ts | ~97%                              |
+| plan-markdown.ts | 100%                            |
 | index-lock.ts  | ~98%                              |
 | plan-paths.ts  | 100%                              |
 | index.ts       | Excluded (MCP server bootstrap)   |

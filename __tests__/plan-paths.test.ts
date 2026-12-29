@@ -89,16 +89,16 @@ describe.skipIf(process.platform === 'win32')('a link that appears after the che
   });
 
   it.each([
-    ['a log', 'dp-abcdefgh.jsonl', 0],
-    ['a Markdown plan', '20260206-dp-abcdefgh.md', 0],
+    ['a log', 'dp-abcdefgh.jsonl', 0, 'ELOOP'],
+    ['a Markdown plan', '20260206-dp-abcdefgh.md', 0, 'EEXIST'],
     // Checked before the change and again for the write.
-    ['the index', 'yggdrasil-plans-index.json.next', 1],
-  ])('is not followed to write %s', async (_, name, after) => {
+    ['the index', 'yggdrasil-plans-index.json.next', 1, 'ELOOP'],
+  ])('is not followed to write %s', async (_, name, after, code) => {
     const pm = plansWithLateLink(name, after);
     await pm.appendEvent(session);
     await pm.writeMarkdownPlan(session, '# Plan');
     await pm.updateIndex('dp-abcdefgh', entry);
-    expect(stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('ELOOP'));
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(code));
     expect(target()).toBe('# Private');
   });
 

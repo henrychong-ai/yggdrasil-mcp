@@ -15,6 +15,7 @@ import {
   resolvePlansDirectory,
   toKebabCase,
 } from '../persistence.js';
+import { planToMarkdown } from '../plan-markdown.js';
 import type { PlanningSession } from '../planning.js';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -896,7 +897,7 @@ describe('PersistenceManager', () => {
         session,
       });
       await writeFile(path.join(tempDir, 'dp-withmd.jsonl'), event + '\n', 'utf8');
-      await writeFile(path.join(tempDir, '20260206-dp-withmd.md'), '# Plan', 'utf8');
+      await writeFile(path.join(tempDir, '20260206-dp-withmd.md'), planToMarkdown(session), 'utf8');
 
       const index = await pm.readIndex();
       expect(index['dp-withmd']?.filePaths.markdown).toBe('20260206-dp-withmd.md');

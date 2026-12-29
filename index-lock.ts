@@ -107,10 +107,11 @@ async function acquire(dir: string, timeoutMs: number): Promise<string> {
         ticket = undefined;
       }
       if (performance.now() >= deadline) {
-        throw new Error(
+        const error = new Error(
           `The plans index is locked by another process (${path.join(dir, rivals[0]!)}). ` +
             'If no Yggdrasil server is using this directory, delete that file.'
         );
+        throw Object.assign(error, { code: 'ELOCKED' });
       }
       await sleep(2 + Math.random() * 10);
     }
@@ -130,6 +131,14 @@ export async function withIndexLock<T>(
   try {
     return await task();
   } finally {
-    await dropTicket(dir, ticket);
+    try {
+      await dropTicket(dir, ticket);
+    } catch (error) {
+      // What the task did still counts. This process removes the ticket when it next uses the lock.
+      // Other servers wait for it until then, or until this process ends.
+      console.error(
+        `[yggdrasil] Failed to release the index lock: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
   }
 }

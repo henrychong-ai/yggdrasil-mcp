@@ -1,6 +1,14 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -53,7 +61,8 @@ function start(...args: string[]): ChildProcess {
 /** A server that has completed the MCP handshake. */
 async function startServer() {
   const child = start(path.join(build, 'dist', 'index.js'));
-  const exit = once(child, 'exit') as Promise<[number | null, NodeJS.Signals | null]>;
+  // Only after `close` has all output been read.
+  const exit = once(child, 'close') as Promise<[number | null, NodeJS.Signals | null]>;
   let stderr = '';
   child.stderr!.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
 
@@ -90,6 +99,7 @@ async function holdIndexLock(): Promise<ChildProcess> {
 }
 
 const indexFile = () => path.join(dir, 'yggdrasil-plans-index.json');
+const sessionLogs = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl'));
 const indexedPlans = () => {
   const index = JSON.parse(readFileSync(indexFile(), 'utf8')) as Record<string, { name: string }>;
   return Object.values(index).map(({ name }) => name);
@@ -110,28 +120,31 @@ describe.skipIf(process.platform === 'win32')('stopping the server with a signal
     const server = await startServer();
     const holder = await holdIndexLock();
     writeFileSync(path.join(dir, 'silly-parrot.md'), '# A plan\n');
-    server.call(1, 'promote_plan', { filename: 'silly-parrot.md', name: 'promoted' });
     server.call(2, 'deep_planning', { phase: 'init', problem: 'Problem', planName: 'planned' });
-    await server.answered(2); // Requests run in order, so both saves now wait for the lock.
+    server.call(1, 'promote_plan', { filename: 'silly-parrot.md', name: 'promoted' });
+    // The step has its log and waits for the lock. The promotion waits for the step.
+    await expect.poll(sessionLogs, { timeout: 5000 }).toHaveLength(1);
 
     server.child.kill('SIGTERM');
     await sleep(200);
     server.child.kill('SIGINT');
     await sleep(200);
     expect(server.child.exitCode).toBeNull();
+    expect(server.answers.has(2)).toBe(false);
     expect(existsSync(indexFile())).toBe(false);
     holder.stdin!.write('release');
 
     expect(await server.exit).toEqual([0, null]);
     expect(indexedPlans().toSorted()).toEqual(['planned', 'promoted']);
     expect(JSON.stringify(server.answers.get(1))).toContain('-promoted.md');
+    expect(JSON.stringify(server.answers.get(2))).toContain('-planned');
   });
 
   it('gives up after 5 seconds and says so', async () => {
     const server = await startServer();
     await holdIndexLock(); // Never released.
     server.call(1, 'deep_planning', { phase: 'init', problem: 'Problem', planName: 'planned' });
-    await server.answered(1);
+    await expect.poll(sessionLogs, { timeout: 5000 }).toHaveLength(1);
 
     const before = performance.now();
     server.child.kill('SIGTERM');

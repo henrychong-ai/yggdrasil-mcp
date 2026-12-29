@@ -12,9 +12,12 @@ import {
   deriveMarkdownFilename,
   extractPlanName,
   generateId,
+  NAME_TAKEN,
   PersistenceManager,
+  SAVE_UNCLEAR,
   toKebabCase,
 } from './persistence.js';
+import { planToMarkdown } from './plan-markdown.js';
 import { isPlainName, NOT_A_PLAIN_NAME } from './plan-paths.js';
 
 // ─── Interfaces ──────────────────────────────────────────────────────────────
@@ -125,6 +128,11 @@ export interface DeepPlanningOutput {
   plan?: string;
 }
 
+type StepResult = {
+  content: { type: 'text'; text: string }[];
+  isError?: boolean;
+};
+
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const VALID_PHASES: PlanPhase[] = ['init', 'clarify', 'explore', 'evaluate', 'finalize'];
@@ -204,129 +212,13 @@ export function calculateWeightedScore(scores: EvaluationScores): number {
   return Math.round(raw * 100) / 100;
 }
 
-// ─── Markdown Section Builders ───────────────────────────────────────────────
+// ─── Answers ─────────────────────────────────────────────────────────────────
 
-function buildHeaderSection(session: PlanningSession, selectedName: string): string[] {
-  const lines = [`# Plan: ${selectedName}`, '', '## Problem', session.problem, ''];
-
-  if (session.context) {
-    lines.push('## Context', session.context, '');
-  }
-
-  if (session.constraints.length > 0) {
-    lines.push('## Constraints', ...session.constraints.map((c) => `- ${c}`), '');
-  }
-
-  if (session.clarifications.length > 0) {
-    lines.push(
-      '## Clarifications',
-      '',
-      '| Question | Answer |',
-      '|----------|--------|',
-      ...session.clarifications.map((c) => `| ${c.question} | ${c.answer ?? 'Pending'} |`),
-      ''
-    );
-  }
-
-  return lines;
-}
-
-function buildSelectedApproachSection(
-  selected: Approach | undefined,
-  selectedEval: Evaluation | undefined
-): string[] {
-  const lines = [`## Selected Approach: ${selected?.name ?? 'N/A'}`, ''];
-
-  if (selectedEval) {
-    lines.push(
-      `**Score:** ${selectedEval.weightedScore.toFixed(2)}/10`,
-      `**Rationale:** ${selectedEval.rationale}`,
-      `**Recommendation:** ${selectedEval.recommendation}`,
-      '',
-      '| Criterion | Score |',
-      '|-----------|-------|',
-      `| Feasibility | ${selectedEval.scores.feasibility}/10 |`,
-      `| Completeness | ${selectedEval.scores.completeness}/10 |`,
-      `| Coherence | ${selectedEval.scores.coherence}/10 |`,
-      `| Risk | ${selectedEval.scores.risk}/10 |`,
-      ''
-    );
-  }
-
-  if (selected?.pros && selected.pros.length > 0) {
-    lines.push('**Pros:**', ...selected.pros.map((p) => `- ${p}`), '');
-  }
-
-  if (selected?.cons && selected.cons.length > 0) {
-    lines.push('**Cons:**', ...selected.cons.map((c) => `- ${c}`), '');
-  }
-
-  return lines;
-}
-
-function buildRejectedSection(rejected: Approach[], evaluations: Evaluation[]): string[] {
-  if (rejected.length === 0) return [];
-
-  const lines = ['## Rejected Approaches', ''];
-  for (const r of rejected) {
-    const rEval = evaluations.find((e) => e.branchId === r.branchId);
-    lines.push(`### ${r.name}`);
-    if (rEval) {
-      lines.push(
-        `**Score:** ${rEval.weightedScore.toFixed(2)}/10 | **Recommendation:** ${rEval.recommendation}`,
-        `**Rationale:** ${rEval.rationale}`
-      );
-    }
-    lines.push('');
-  }
-
-  return lines;
-}
-
-function buildStepsSection(steps: PlanStep[]): string[] {
-  if (steps.length === 0) return [];
-
-  const lines = ['## Implementation Steps', ''];
-  for (const [index, step] of steps.entries()) {
-    lines.push(`### Step ${String(index + 1)}: ${step.title}`, step.description);
-    if (step.files && step.files.length > 0) {
-      lines.push(`- **Files:** ${step.files.join(', ')}`);
-    }
-    if (step.dependencies && step.dependencies.length > 0) {
-      lines.push(`- **Depends on:** Step ${step.dependencies.join(', Step ')}`);
-    }
-    if (step.complexity) {
-      lines.push(`- **Complexity:** ${step.complexity}`);
-    }
-    lines.push('');
-  }
-
-  return lines;
-}
-
-function buildFooterSection(session: PlanningSession): string[] {
-  const lines: string[] = [];
-
-  if (session.risks.length > 0) {
-    lines.push(
-      '## Risks',
-      '',
-      '| Risk | Mitigation |',
-      '|------|------------|',
-      ...session.risks.map((r) => `| ${r.description} | ${r.mitigation} |`),
-      ''
-    );
-  }
-
-  if (session.assumptions.length > 0) {
-    lines.push('## Assumptions', ...session.assumptions.map((a) => `- ${a}`), '');
-  }
-
-  if (session.successCriteria.length > 0) {
-    lines.push('## Success Criteria', ...session.successCriteria.map((c) => `- [ ] ${c}`), '');
-  }
-
-  return lines;
+/** What an answer adds when the step is saved but the index does not show it yet. */
+function indexNote(failure: string | undefined): string {
+  return failure === undefined
+    ? ''
+    : ` The plans index was not updated: ${failure} The step is saved in the session log.`;
 }
 
 // ─── Server ──────────────────────────────────────────────────────────────────
@@ -335,6 +227,8 @@ export class DeepPlanningServer {
   private session: PlanningSession | null = null;
   private disableLogging: boolean;
   private persistence: PersistenceManager;
+  /** Steps run one after the other: each one builds on the session that the last one saved. */
+  private lastStep: Promise<unknown> = Promise.resolve();
 
   constructor(projectRoot?: string) {
     this.disableLogging = (process.env['DISABLE_THOUGHT_LOGGING'] ?? '').toLowerCase() === 'true';
@@ -392,9 +286,53 @@ export class DeepPlanningServer {
     return null;
   }
 
+  /**
+   * Save a changed copy of the session in its log. Only then does it become the current session,
+   * so a step that could not be saved changes nothing. Returns why it was not saved, if so.
+   */
+  private async save(session: PlanningSession, isNew = false): Promise<string | undefined> {
+    const failure = await this.persistence.appendEvent(session, isNew);
+    if (failure === undefined) this.session = session;
+    return failure;
+  }
+
+  private notSaved(session: PlanningSession, failure: string, plan?: string): DeepPlanningOutput {
+    if (failure === SAVE_UNCLEAR) return this.maybeSaved(session, plan);
+    const note =
+      plan === undefined ? '' : ' The plan is in this answer only: keep it, or finalize again.';
+    return this.makeOutput(
+      'error',
+      `The step was not saved: ${failure} Nothing was changed, so you can send the same step again.${note}`,
+      plan
+    );
+  }
+
+  /** The answer if only the log can tell whether the step was saved. */
+  private maybeSaved(session: PlanningSession, plan?: string): DeepPlanningOutput {
+    const { sessionId } = session;
+    const note = plan === undefined ? '' : ' The plan is in this answer: keep it.';
+    // A new session has nothing in common with the one that was open before.
+    const before = this.session?.sessionId === sessionId ? this.session : null;
+    const message = `It is not known whether the step was saved. ${SAVE_UNCLEAR} Do not send the step again yet. When the log can be read, get_plan with format "jsonl" shows the last step that was saved. Then go on with sessionId "${sessionId}".${note}`;
+    // The next step with this ID reads the session from its log.
+    if (before) this.session = null;
+    return {
+      sessionId,
+      phase: before?.phase ?? '',
+      status: 'error',
+      approachCount: before?.approaches.length ?? 0,
+      evaluationCount: before?.evaluations.length ?? 0,
+      validNextPhases: [],
+      message,
+      ...(plan !== undefined && { plan }),
+    };
+  }
+
   // ─── Phase Handlers ──────────────────────────────────────────────────────
 
-  private handleInit(input: DeepPlanningInput): DeepPlanningOutput {
+  /* Every handler gets a copy of the session, which save() makes the current one. */
+
+  private async handleInit(input: DeepPlanningInput): Promise<DeepPlanningOutput> {
     if (!input.problem) {
       return this.makeOutput('error', 'Phase "init" requires a "problem" field.');
     }
@@ -410,10 +348,7 @@ export class DeepPlanningServer {
       const datePrefix = new Date().toISOString().slice(0, 10).replaceAll('-', '');
       sessionId = `dp-${datePrefix}-${planName}`;
       if (this.persistence.sessionExists(sessionId)) {
-        return this.makeOutput(
-          'error',
-          `Plan "${planName}" already exists for today as "${sessionId}". Choose a different name.`
-        );
+        return this.nameExists(planName, sessionId);
       }
     } else {
       sessionId = `dp-${generateId(8)}`;
@@ -421,7 +356,7 @@ export class DeepPlanningServer {
 
     const now = new Date().toISOString();
 
-    this.session = {
+    const session: PlanningSession = {
       sessionId,
       problem: input.problem,
       context: input.context,
@@ -438,33 +373,47 @@ export class DeepPlanningServer {
       updatedAt: now,
     };
 
+    const failure = await this.save(session, true);
+    if (failure !== undefined) {
+      // Another server began the same name after the check above.
+      return planName !== undefined && failure === NAME_TAKEN
+        ? this.nameExists(planName, sessionId)
+        : this.notSaved(session, failure);
+    }
+
     this.log(chalk.blue(`\n📋 Planning session started: ${sessionId}`));
     this.log(chalk.blue(`   Problem: ${input.problem}`));
 
-    // Persist: append JSONL event + create index entry (fire-and-forget, tracked for flush)
-    this.persistence.track(this.persistence.appendEvent(this.session));
-    this.persistence.track(
-      this.persistence.updateIndex(sessionId, {
-        problem: input.problem,
-        name: planName,
-        createdAt: now,
-        finalizedAt: null,
-        selectedBranch: null,
-        phase: 'init',
-        filePaths: {
-          jsonl: `${sessionId}.jsonl`,
-          markdown: null,
-        },
-      })
-    );
+    const indexFailure = await this.persistence.updateIndex(sessionId, {
+      problem: input.problem,
+      name: planName,
+      createdAt: now,
+      finalizedAt: null,
+      selectedBranch: null,
+      phase: 'init',
+      filePaths: {
+        jsonl: `${sessionId}.jsonl`,
+        markdown: null,
+      },
+    });
 
     return this.makeOutput(
       'ok',
-      `Planning session "${sessionId}" created. Define your problem further with "clarify" or start exploring approaches with "explore".`
+      `Planning session "${sessionId}" created. Define your problem further with "clarify" or start exploring approaches with "explore".${indexNote(indexFailure)}`
     );
   }
 
-  private handleClarify(session: PlanningSession, input: DeepPlanningInput): DeepPlanningOutput {
+  private nameExists(planName: string, sessionId: string): DeepPlanningOutput {
+    return this.makeOutput(
+      'error',
+      `Plan "${planName}" already exists for today as "${sessionId}". Choose a different name.`
+    );
+  }
+
+  private async handleClarify(
+    session: PlanningSession,
+    input: DeepPlanningInput
+  ): Promise<DeepPlanningOutput> {
     if (!input.question) {
       return this.makeOutput('error', 'Phase "clarify" requires a "question" field.');
     }
@@ -476,13 +425,13 @@ export class DeepPlanningServer {
     session.phase = 'clarify';
     session.updatedAt = new Date().toISOString();
 
+    const failure = await this.save(session);
+    if (failure !== undefined) return this.notSaved(session, failure);
+
     this.log(chalk.yellow(`   ❓ Clarification: ${input.question}`));
     if (input.answer) {
       this.log(chalk.yellow(`   💬 Answer: ${input.answer}`));
     }
-
-    // Persist: append JSONL event (fire-and-forget)
-    this.persistence.track(this.persistence.appendEvent(session));
 
     return this.makeOutput(
       'ok',
@@ -490,7 +439,10 @@ export class DeepPlanningServer {
     );
   }
 
-  private handleExplore(session: PlanningSession, input: DeepPlanningInput): DeepPlanningOutput {
+  private async handleExplore(
+    session: PlanningSession,
+    input: DeepPlanningInput
+  ): Promise<DeepPlanningOutput> {
     if (!input.branchId || !input.name) {
       return this.makeOutput('error', 'Phase "explore" requires "branchId" and "name" fields.');
     }
@@ -510,10 +462,10 @@ export class DeepPlanningServer {
     session.phase = 'explore';
     session.updatedAt = new Date().toISOString();
 
-    this.log(chalk.green(`   🌿 Approach: ${input.name} (${input.branchId})`));
+    const failure = await this.save(session);
+    if (failure !== undefined) return this.notSaved(session, failure);
 
-    // Persist: append JSONL event (fire-and-forget)
-    this.persistence.track(this.persistence.appendEvent(session));
+    this.log(chalk.green(`   🌿 Approach: ${input.name} (${input.branchId})`));
 
     return this.makeOutput(
       'ok',
@@ -521,7 +473,10 @@ export class DeepPlanningServer {
     );
   }
 
-  private handleEvaluate(session: PlanningSession, input: DeepPlanningInput): DeepPlanningOutput {
+  private async handleEvaluate(
+    session: PlanningSession,
+    input: DeepPlanningInput
+  ): Promise<DeepPlanningOutput> {
     if (!input.branchId) {
       return this.makeOutput('error', 'Phase "evaluate" requires a "branchId" field.');
     }
@@ -570,14 +525,14 @@ export class DeepPlanningServer {
     session.phase = 'evaluate';
     session.updatedAt = new Date().toISOString();
 
+    const failure = await this.save(session);
+    if (failure !== undefined) return this.notSaved(session, failure);
+
     this.log(
       chalk.cyan(
         `   📊 Evaluated: ${approach.name} → ${weightedScore.toFixed(2)}/10 (${recommendation})`
       )
     );
-
-    // Persist: append JSONL event (fire-and-forget)
-    this.persistence.track(this.persistence.appendEvent(session));
 
     return this.makeOutput(
       'ok',
@@ -585,7 +540,10 @@ export class DeepPlanningServer {
     );
   }
 
-  private handleFinalize(session: PlanningSession, input: DeepPlanningInput): DeepPlanningOutput {
+  private async handleFinalize(
+    session: PlanningSession,
+    input: DeepPlanningInput
+  ): Promise<DeepPlanningOutput> {
     if (!input.selectedBranch) {
       return this.makeOutput('error', 'Phase "finalize" requires a "selectedBranch" field.');
     }
@@ -609,60 +567,53 @@ export class DeepPlanningServer {
     session.updatedAt = new Date().toISOString();
 
     const format = input.format ?? 'markdown';
-    const plan =
-      format === 'json' ? this.generateJsonPlan(session) : this.generateMarkdownPlan(session);
+    const plan = format === 'json' ? this.generateJsonPlan(session) : planToMarkdown(session);
+
+    const failure = await this.save(session);
+    if (failure !== undefined) return this.notSaved(session, failure, plan);
 
     this.log(chalk.magenta(`\n✅ Plan finalized: ${approach.name}`));
 
     const datePrefix = session.createdAt.slice(0, 10).replaceAll('-', '');
     const mdFilename = deriveMarkdownFilename(session.sessionId, datePrefix);
-    const refusal = format === 'json' ? undefined : this.persistence.refusal(mdFilename);
-    const hasMarkdown = format !== 'json' && refusal === undefined;
+    const markdownFailure =
+      format === 'json' ? undefined : await this.persistence.writeMarkdownPlan(session, plan);
+    const hasMarkdown = format !== 'json' && markdownFailure === undefined;
 
-    // Persist: append JSONL event + write Markdown + update index (fire-and-forget)
-    this.persistence.track(this.persistence.appendEvent(session));
-    if (hasMarkdown) {
-      this.persistence.track(this.persistence.writeMarkdownPlan(session, plan));
-    }
+    const indexFailure = await this.persistence.updateIndex(session.sessionId, {
+      problem: session.problem,
+      name: extractPlanName(session.sessionId),
+      createdAt: session.createdAt,
+      finalizedAt: session.updatedAt,
+      selectedBranch: session.selectedApproach ?? null,
+      phase: 'done',
+      filePaths: {
+        jsonl: `${session.sessionId}.jsonl`,
+        markdown: hasMarkdown ? mdFilename : null,
+      },
+    });
 
-    this.persistence.track(
-      this.persistence.updateIndex(session.sessionId, {
-        problem: session.problem,
-        name: extractPlanName(session.sessionId),
-        createdAt: session.createdAt,
-        finalizedAt: session.updatedAt,
-        selectedBranch: session.selectedApproach ?? null,
-        phase: 'done',
-        filePaths: {
-          jsonl: `${session.sessionId}.jsonl`,
-          markdown: hasMarkdown ? mdFilename : null,
-        },
-      })
-    );
-
-    const note = refusal === undefined ? '' : ` No Markdown file was written: ${refusal}`;
+    const markdownNote =
+      markdownFailure === undefined
+        ? ''
+        : `${
+            markdownFailure === SAVE_UNCLEAR
+              ? ' It is not known whether the Markdown file was written.'
+              : ' No Markdown file was written:'
+          } ${markdownFailure} The plan is saved in the session log.`;
+    // Without a Markdown file, nothing shows the index repair that this session is finished.
+    const listNote =
+      indexFailure === undefined || hasMarkdown
+        ? ''
+        : ' list_plans can go on showing this plan as in progress.';
     return this.makeOutput(
       'complete',
-      `Plan finalized with approach "${approach.name}".${note}`,
+      `Plan finalized with approach "${approach.name}".${markdownNote}${indexNote(indexFailure)}${listNote}`,
       plan
     );
   }
 
   // ─── Plan Generation ─────────────────────────────────────────────────────
-
-  private generateMarkdownPlan(session: PlanningSession): string {
-    const selected = session.approaches.find((a) => a.branchId === session.selectedApproach);
-    const selectedEval = session.evaluations.find((e) => e.branchId === session.selectedApproach);
-    const rejected = session.approaches.filter((a) => a.branchId !== session.selectedApproach);
-
-    return [
-      ...buildHeaderSection(session, selected?.name ?? 'Untitled'),
-      ...buildSelectedApproachSection(selected, selectedEval),
-      ...buildRejectedSection(rejected, session.evaluations),
-      ...buildStepsSection(session.steps),
-      ...buildFooterSection(session),
-    ].join('\n');
-  }
 
   private generateJsonPlan(session: PlanningSession): string {
     const selected = session.approaches.find((a) => a.branchId === session.selectedApproach);
@@ -737,7 +688,7 @@ export class DeepPlanningServer {
                 evaluationCount: 0,
                 validNextPhases: [],
                 message: isValid
-                  ? `Session "${input.sessionId}" not found. Use "list_plans" to see available sessions.`
+                  ? `Session "${input.sessionId}" was not found, or its log cannot be read. Use "list_plans" to see available sessions.`
                   : NOT_A_PLAIN_NAME,
               },
               null,
@@ -753,10 +704,18 @@ export class DeepPlanningServer {
     return null;
   }
 
-  public async processPlanningStep(input: DeepPlanningInput): Promise<{
-    content: { type: 'text'; text: string }[];
-    isError?: boolean;
-  }> {
+  public processPlanningStep(input: DeepPlanningInput): Promise<StepResult> {
+    return this.runInOrder(() => this.runStep(input));
+  }
+
+  /** Run something after all planning steps so far, and before the ones to come. */
+  public runInOrder<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.lastStep.then(task);
+    this.lastStep = run.catch(() => undefined); // The caller handles the failure.
+    return run;
+  }
+
+  private async runStep(input: DeepPlanningInput): Promise<StepResult> {
     try {
       // Session resumption: load a specific session from disk before processing
       const resumeError = await this.tryResumeSession(input);
@@ -781,34 +740,26 @@ export class DeepPlanningServer {
 
       let output: DeepPlanningOutput;
 
-      // A link that took the place of the log: refuse the step before anything changes.
-      const refusal =
-        input.phase !== 'init' && this.session
-          ? this.persistence.refusal(`${this.session.sessionId}.jsonl`)
-          : undefined;
-
       if (input.phase === 'init') {
-        output = this.handleInit(input);
-      } else if (refusal !== undefined) {
-        output = this.makeOutput('error', `The session log cannot be written: ${refusal}`);
+        output = await this.handleInit(input);
       } else if (this.session) {
-        const session = this.session;
+        const session = structuredClone(this.session);
 
         switch (input.phase as PlanPhase) {
           case 'clarify': {
-            output = this.handleClarify(session, input);
+            output = await this.handleClarify(session, input);
             break;
           }
           case 'explore': {
-            output = this.handleExplore(session, input);
+            output = await this.handleExplore(session, input);
             break;
           }
           case 'evaluate': {
-            output = this.handleEvaluate(session, input);
+            output = await this.handleEvaluate(session, input);
             break;
           }
           case 'finalize': {
-            output = this.handleFinalize(session, input);
+            output = await this.handleFinalize(session, input);
             break;
           }
           default: {

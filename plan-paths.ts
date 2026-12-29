@@ -5,17 +5,32 @@
  * plain name, so that no tool argument and no content of a file can lead out of the folder.
  * index-lock.ts is the exception: it makes up the names of its own files.
  */
-import { closeSync, constants, lstatSync, openSync, readFileSync, type Stats } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  type Stats,
+} from 'node:fs';
+import { type FileHandle, open } from 'node:fs/promises';
 import path from 'node:path';
 
 /** Makes opening a link fail. Not defined on Windows, where the check in planPath() is the only one. */
 const NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) ?? 0;
 
-export const READ = constants.O_RDONLY | NO_FOLLOW;
-export const APPEND = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | NO_FOLLOW;
+/** Makes opening a pipe return at once. It changes nothing for a regular file. */
+const NO_WAIT = (constants.O_NONBLOCK as number | undefined) ?? 0;
+
+const SAFELY = NO_FOLLOW | NO_WAIT;
+
+export const READ = constants.O_RDONLY | SAFELY;
+/** Also reads, to see whether the last line of a log is whole. */
+export const APPEND = constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | SAFELY;
 /** Opens only a file that exists. */
-export const WRITE = constants.O_WRONLY | NO_FOLLOW;
-export const REPLACE = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NO_FOLLOW;
+export const WRITE = constants.O_WRONLY | SAFELY;
+export const REPLACE = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | SAFELY;
 
 /** On Windows a colon starts a drive path or names a hidden part of a file. */
 const NOT_IN_A_NAME = process.platform === 'win32' ? /[/\\:\p{Cc}]/u : /[/\\\p{Cc}]/u;
@@ -40,6 +55,9 @@ export function isPlainName(name: unknown): name is string {
   );
 }
 
+/** Its message gives no folder, so an answer may repeat it. */
+export class RefusedNameError extends Error {}
+
 /** What has this path itself, link or not, or undefined if nothing can be found there. */
 function lookUp(filePath: string): Stats | undefined {
   try {
@@ -50,7 +68,7 @@ function lookUp(filePath: string): Stats | undefined {
 }
 
 function join(folder: string, name: string): string {
-  if (!isPlainName(name)) throw new Error(NOT_A_PLAIN_NAME);
+  if (!isPlainName(name)) throw new RefusedNameError(NOT_A_PLAIN_NAME);
   return path.join(folder, name);
 }
 
@@ -58,7 +76,7 @@ function join(folder: string, name: string): string {
 export function planPath(folder: string, name: string): string {
   const filePath = join(folder, name);
   if (lookUp(filePath)?.isSymbolicLink()) {
-    throw new Error(`"${name}" is a link. Links in the plans folder are not followed.`);
+    throw new RefusedNameError(`"${name}" is a link. Links in the plans folder are not followed.`);
   }
   return filePath;
 }
@@ -68,10 +86,29 @@ export function isTaken(folder: string, name: string): boolean {
   return lookUp(join(folder, name)) !== undefined;
 }
 
-/** Read a text file, but not through a link. */
+function refuseUnlessRegular(stats: Stats, filePath: string): void {
+  if (!stats.isFile()) {
+    throw new RefusedNameError(`"${path.basename(filePath)}" is not a regular file.`);
+  }
+}
+
+/** Open a regular file with one of the flags above. Refuses a pipe, for one, without waiting for it. */
+export async function openRegular(filePath: string, flags: number): Promise<FileHandle> {
+  const file = await open(filePath, flags);
+  try {
+    refuseUnlessRegular(await file.stat(), filePath);
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+/** Read a text file, but only a regular one and not through a link. */
 export function readTextSync(filePath: string): string {
   const file = openSync(filePath, READ);
   try {
+    refuseUnlessRegular(fstatSync(file), filePath);
     return readFileSync(file, 'utf8');
   } finally {
     closeSync(file);

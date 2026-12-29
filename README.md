@@ -341,8 +341,9 @@ init → clarify* → explore+ → evaluate+ → finalize → done
 
 Plans are saved in `~/.claude/plans/`, in your Claude Code `plansDirectory` if you set one, or in `YGGDRASIL_PLANS_DIR`. Each session has its own log, `<session ID>.jsonl`. `yggdrasil-plans-index.json` lists the sessions and promoted plans.
 
-- **Several clients can share the directory.** Saves to the index wait for each other, so no entry is lost. Versions before 2.0.0 don't take part in this: restart every client after you update.
-- **The index repairs itself.** A session that is on disk but missing from the index is added back the next time you use a plan tool or save a plan. Session files are only read, never changed.
+- **Several clients can share the directory.** Saves to the index wait for each other, so they do not overwrite each other's entries. Versions before 2.0.0 don't take part in this: restart every client after you update.
+- **A failed save is reported.** If a `deep_planning` step cannot be saved, the answer is an error that says why, and you can send the same step again. `finalize` still gives you the plan. If a write fails and the log cannot be read either, the answer says that the result is not known. If only the Markdown file or the index could not be written, the answer says so, and the plan is in the session log. If both are missing, `list_plans` can go on showing the plan as in progress. An existing Markdown file is never replaced.
+- **The index repairs itself.** A session that is on disk but missing from the index is added back the next time you use a plan tool or save a plan. It gets its Markdown file back only if the text is still exactly that of its plan; otherwise `get_plan` returns the log, and the file stays in the directory without being listed. Session files are only read, never changed.
 - **Plan files stay in the directory.** Session IDs and file names must be plain names, and symbolic links in the directory are not followed. The directory itself may be a link. See [SECURITY.md](SECURITY.md#plan-files).
 - **A damaged index is kept** as `yggdrasil-plans-index.damaged-….json` before it is replaced. Promoted plans that can still be read from it are carried over. Any others keep their Markdown file, and you can promote them again.
 
@@ -375,11 +376,11 @@ Promote a Claude Code plan file to the Yggdrasil index. Renames the file to `YYY
 
 Archive old plans by moving files to `archive/YYYY/` subdirectory. Supports archiving both Yggdrasil index entries and Claude Code orphan files. Default mode is dry run (preview only).
 
-With `dryRun: false`, a filter is required: `olderThan`, `sessionIds`, or a `source` of `yggdrasil`, `cc` or `promoted`. `all` selects every plan, so it needs `olderThan` as well. An archived file is never overwritten: if the name is taken, the new file gets a number, and the result gives the new names in `archivedAs`.
+With `dryRun: false`, a filter is required: `olderThan`, `sessionIds`, or a `source` of `yggdrasil`, `cc` or `promoted`. `all` selects every plan, so it needs `olderThan` or `sessionIds` as well. Filters add up: a plan must meet all that are given, and `skipped` says why a plan from `sessionIds` was left out. An empty `sessionIds` is an error. A Claude Code plan is as old as its last change, whatever date its name has. An archived file is never overwritten: if the name is taken, the new file gets a number, and the result gives the new names in `archivedAs`.
 
 | Parameter    | Type    | Description                                            |
 | ------------ | ------- | ------------------------------------------------------ |
-| `olderThan`  | number  | Archive plans older than N days                        |
+| `olderThan`  | number  | Archive plans older than N days (at most 100,000,000)  |
 | `sessionIds` | string  | JSON array of specific session IDs                     |
 | `source`     | enum    | `yggdrasil`, `cc`, `promoted`, `all`                   |
 | `dryRun`     | boolean | Preview mode (default: true)                           |

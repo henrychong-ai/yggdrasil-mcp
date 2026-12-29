@@ -42,6 +42,22 @@ export const coerceNumber = (val: unknown): number => {
 };
 
 /**
+ * Parse a parameter that holds a JSON array. Only a parameter that was not given is undefined: an
+ * empty text is an error, because a filter that is lost selects more than was asked for.
+ */
+export function parseOptionalArray(val: string | undefined, error: string): unknown[] | undefined {
+  if (val === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(val);
+  } catch {
+    // Reported below.
+  }
+  if (!Array.isArray(parsed)) throw new Error(error);
+  return parsed;
+}
+
+/**
  * Zod schema for required boolean with safe coercion.
  */
 export const booleanSchema = z.preprocess(coerceBoolean, z.boolean());
